@@ -25,7 +25,7 @@ HAND_ORDER = "RBGSNLP"  # Canonical SFEN hand order, per side
 DROP_PIECES = set("PLNSGBR")
 
 MOVE_RE = re.compile(r"^(?:[1-9][a-i][1-9][a-i]\+?|[PLNSGBR]\*[1-9][a-i])$")
-INT_RE = re.compile(r"^-?(?:0|[1-9][0-9]*)$")
+INT_RE = re.compile(r"^(?:0|-?[1-9][0-9]*)$")  # Canonical: no -0, no leading zeros
 DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
 
@@ -103,10 +103,11 @@ def parse_sfen(sfen, source=None, line=None):
     if side not in ("b", "w"):
         raise BookError(f"SFEN side to move must be 'b' or 'w', got {side!r}", source, line)
 
-    # Hands: '-' or counted pieces in canonical order per side
+    # Hands: '-' or sente block then gote block, canonical order in each
     if hands != "-":
         seen = set()
         order_index = {"upper": -1, "lower": -1}
+        gote_started = False
         i = 0
         while i < len(hands):
             count = 1
@@ -132,6 +133,16 @@ def parse_sfen(sfen, source=None, line=None):
             if char in seen:
                 raise BookError(f"duplicate SFEN hand piece {char!r}", source, line)
             seen.add(char)
+            # Sente block first: no uppercase piece after a lowercase one
+            if char.islower():
+                gote_started = True
+            elif gote_started:
+                raise BookError(
+                    "SFEN hand pieces must list the sente (uppercase) block "
+                    "before the gote (lowercase) block",
+                    source,
+                    line,
+                )
             side_key = "upper" if char.isupper() else "lower"
             position = HAND_ORDER.index(char.upper())
             if position <= order_index[side_key]:
@@ -185,31 +196,48 @@ def parse_move_line(text, source=None, line=None):
     return move
 
 
-def parse_book(text, source="<book>", seen_positions=None):
-    """Parse and validate one book file; return (positions, moves) counts.
+def _check_line_text(line, source, number):
+    # No surrounding whitespace, no control characters but a comment tab
+    if line and (line[0].isspace() or line[-1].isspace()):
+        raise BookError(
+            "line must not have leading or trailing whitespace", source, number
+        )
+    for char in line:
+        if (ord(char) < 0x20 and char != "\t") or ord(char) == 0x7F:
+            raise BookError(
+                f"line contains control character U+{ord(char):04X}", source, number
+            )
+    if "\t" in line and not line.startswith("#"):
+        raise BookError("tab is only allowed inside a comment line", source, number)
+
+
+def parse_book_lines(lines, source="<book>", seen_positions=None):
+    """Validate book lines (no terminators) from any iterable, streaming.
 
     seen_positions optionally maps position keys to (source, line) of their
     first occurrence across files, so validate_root can reject a position
     that appears in more than one book file. It is updated in place.
     """
-    lines = text.splitlines()
-    if not lines or lines[0] != HEADER:
-        raise BookError(f"first line must be {HEADER!r}", source, 1)
-
     positions = 0
     moves = 0
     if seen_positions is None:
         seen_positions = {}
     current_moves = None  # Moves of the open position; None before first sfen
     current_line = None
+    header_seen = False
 
     def close_position():
         # Every position carries exactly one best move
         if current_moves is not None and not current_moves:
             raise BookError("position has no best move", source, current_line)
 
-    for number, raw in enumerate(lines[1:], start=2):
-        line = raw.strip()
+    for number, line in enumerate(lines, start=1):
+        _check_line_text(line, source, number)
+        if not header_seen:
+            if line != HEADER:
+                raise BookError(f"first line must be {HEADER!r}", source, 1)
+            header_seen = True
+            continue
         if not line or line.startswith("#"):
             # Blank lines and comments carry no data
             continue
@@ -242,11 +270,60 @@ def parse_book(text, source="<book>", seen_positions=None):
                 )
             current_moves.add(move)
             moves += 1
+    if not header_seen:
+        raise BookError(f"first line must be {HEADER!r}", source, 1)
     close_position()
     if positions == 0:
         # A header-only file carries no book data
         raise BookError("book file has no positions", source, 1)
     return positions, moves
+
+
+def _split_book_text(text, source):
+    # Lines end LF or CRLF, final newline required, no lone CR
+    if text and not text.endswith("\n"):
+        raise BookError("book file must end with a newline", source)
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    result = []
+    for number, line in enumerate(lines, start=1):
+        if line.endswith("\r"):
+            line = line[:-1]
+        if "\r" in line:
+            raise BookError("line contains a lone carriage return", source, number)
+        result.append(line)
+    return result
+
+
+def parse_book(text, source="<book>", seen_positions=None):
+    """Parse and validate one book file held in memory."""
+    return parse_book_lines(_split_book_text(text, source), source, seen_positions)
+
+
+def parse_book_file(path, seen_positions=None):
+    """Validate one book file line by line, without loading it whole."""
+    def lines():
+        # Stream UTF-8 lines; terminators checked, never translated
+        try:
+            with open(path, encoding="utf-8", newline="") as handle:
+                for number, raw in enumerate(handle, start=1):
+                    if not raw.endswith("\n"):
+                        raise BookError(
+                            "book file must end with a newline", path, number
+                        )
+                    line = raw[:-1]
+                    if line.endswith("\r"):
+                        line = line[:-1]
+                    if "\r" in line:
+                        raise BookError(
+                            "line contains a lone carriage return", path, number
+                        )
+                    yield line
+        except UnicodeDecodeError as error:
+            raise BookError(f"file is not valid UTF-8: {error}", path) from error
+
+    return parse_book_lines(lines(), path, seen_positions)
 
 
 def _object_no_duplicates(pairs):
@@ -441,9 +518,7 @@ def validate_root(root):
     seen_positions = {}
     for name in sorted(listed):
         path = root / "data" / name
-        positions, moves = parse_book(
-            _read_utf8(path), path, seen_positions
-        )
+        positions, moves = parse_book_file(path, seen_positions)
         total_positions += positions
         total_moves += moves
     return len(listed), total_positions, total_moves

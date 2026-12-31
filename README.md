@@ -30,13 +30,22 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
 - The first line is exactly `#YANEURAOU-DB2016 1.00`.
 - A position line is `sfen <SFEN>`, where SFEN is the four-field shogi
   Forsyth-Edwards notation: board, side to move (`b`/`w`), pieces in hand
-  (`-` when empty), and ply. Hand pieces follow the canonical order
-  `R B G S N L P` per side, with a count prefix only for two or more.
+  (`-` when empty), and ply. Hand pieces are canonical: the sente
+  (uppercase) block comes first, then the gote (lowercase) block, and
+  within each block pieces follow the order `R B G S N L P`, with a count
+  prefix only for two or more. Interleaving the two blocks (for example
+  `rR`) is not canonical SFEN and is rejected, so one position cannot
+  enter twice under two spellings.
 - Each position is followed by exactly one move line
   `<move> <value> <depth> <num>`, where `move` is USI coordinate notation
   (`7g7f`, `8h2b+` for promotion, `P*5e` for a drop), `value` is an integer,
-  and `depth` and `num` are non-negative integers.
-- Blank lines and `#` comment lines carry no data.
+  and `depth` and `num` are non-negative integers. Integers are canonical:
+  no plus sign, no leading zeros, and `-0` is not an integer spelling.
+- Blank lines and `#` comment lines carry no data. A blank line is an
+  empty line; a comment starts with `#` in the first column. No line has
+  leading or trailing whitespace, fields are separated by single spaces,
+  and lines end with LF or CRLF, including a final newline at end of file.
+  Control characters other than a tab inside a comment are not text data.
 - A book file contains at least one position; a header-only file is not
   book data. Book files and the manifest are UTF-8 text.
 - A position (identified by board, side to move, and hands; ply is not part
@@ -92,12 +101,16 @@ python3 tools/validate_book.py
 python3 -m unittest discover -s test -v
 ```
 
+Book files are read line by line, so validation memory does not grow with
+file size; only the cross-file position registry is held.
+
 ## Undefined
 
 These points are deliberately not decided yet; do not invent rules for them:
 
 - The scale and sign convention of `value`, and the exact semantics of
-  `depth` and `num` (including how a consumer should weight move choice).
+  `depth` and `num` (including how a consumer should weight move choice),
+  and the integer range a consumer must accept for each numeric field.
 - Whether ply should matter for position identity in any consumer.
 - Mirror-symmetry deduplication of positions.
 - Handicap positions and other non-standard starting positions.

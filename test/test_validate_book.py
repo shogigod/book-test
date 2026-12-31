@@ -100,6 +100,46 @@ class ParseBookTest(unittest.TestCase):
         text = book(f"sfen {INITIAL}", "7g7f -120 10 3")
         self.assertEqual(validate_book.parse_book(text), (1, 1))
 
+    def test_minus_zero_is_not_a_canonical_integer(self):
+        for line in ("7g7f -0 0 0", "7g7f 0 -0 0", "7g7f 0 0 -0"):
+            with self.subTest(line=line):
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.parse_book(book(f"sfen {INITIAL}", line))
+
+    # Line text rules from README
+    def test_surrounding_whitespace_is_rejected(self):
+        for body in (
+            (f" sfen {INITIAL}", "7g7f 0 0 0"),
+            (f"sfen {INITIAL} ", "7g7f 0 0 0"),
+            (f"sfen {INITIAL}", "7g7f 0 0 0 "),
+            ("   ", f"sfen {INITIAL}", "7g7f 0 0 0"),
+            (" # comment", f"sfen {INITIAL}", "7g7f 0 0 0"),
+        ):
+            with self.subTest(body=body):
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.parse_book(book(*body))
+
+    def test_tab_outside_comment_is_rejected(self):
+        with self.assertRaises(validate_book.BookError):
+            validate_book.parse_book(book(f"sfen {INITIAL}", "7g7f\t0 0 0"))
+        # A tab inside a comment carries no data and stays valid
+        text = book("#\ta comment", f"sfen {INITIAL}", "7g7f 0 0 0")
+        self.assertEqual(validate_book.parse_book(text), (1, 1))
+
+    def test_control_character_is_rejected(self):
+        with self.assertRaises(validate_book.BookError):
+            validate_book.parse_book(
+                book("# comment\x0c", f"sfen {INITIAL}", "7g7f 0 0 0")
+            )
+
+    def test_line_endings_are_lf_or_crlf_with_final_newline(self):
+        lf = book(f"sfen {INITIAL}", "7g7f 0 0 0")
+        self.assertEqual(validate_book.parse_book(lf.replace("\n", "\r\n")), (1, 1))
+        with self.assertRaises(validate_book.BookError):
+            validate_book.parse_book(lf.rstrip("\n"))
+        with self.assertRaises(validate_book.BookError):
+            validate_book.parse_book(lf.replace("\n", "\r"))
+
 
 class SfenTest(unittest.TestCase):
     # Board field
@@ -133,6 +173,14 @@ class SfenTest(unittest.TestCase):
     def test_hands_canonical_order_and_counts(self):
         validate_book.parse_sfen("9/9/9/9/9/9/9/9/9 b RB2P2p 1")
         for hands in ("PR", "1P", "PP", "K", "2"):
+            with self.subTest(hands=hands):
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.parse_sfen(f"9/9/9/9/9/9/9/9/9 b {hands} 1")
+
+    def test_hands_sente_block_precedes_gote_block(self):
+        # Canonical SFEN: uppercase block first, each block in R B G S N L P
+        validate_book.parse_sfen("9/9/9/9/9/9/9/9/9 b RB2Prb2p 1")
+        for hands in ("rR", "Rbr", "rbR", "pP"):
             with self.subTest(hands=hands):
                 with self.assertRaises(validate_book.BookError):
                     validate_book.parse_sfen(f"9/9/9/9/9/9/9/9/9 b {hands} 1")
@@ -369,6 +417,18 @@ class ManifestTest(unittest.TestCase):
             '{"format": "book-test-sources/1", "format": "book-test-sources/1",'
             ' "sources": []}',
             encoding="utf-8",
+        )
+        with self.assertRaises(validate_book.BookError):
+            validate_book.validate_root(root)
+
+    def test_book_file_line_endings_on_disk(self):
+        # Streamed file reading enforces the same LF/CRLF rule as parse_book
+        root = self.make_root([self.entry()], {})
+        crlf = book(f"sfen {INITIAL}", "7g7f 0 0 0").replace("\n", "\r\n")
+        (root / "data" / "book.db").write_bytes(crlf.encode("utf-8"))
+        self.assertEqual(validate_book.validate_root(root), (1, 1, 1))
+        (root / "data" / "book.db").write_bytes(
+            book(f"sfen {INITIAL}", "7g7f 0 0 0").rstrip("\n").encode("utf-8")
         )
         with self.assertRaises(validate_book.BookError):
             validate_book.validate_root(root)
