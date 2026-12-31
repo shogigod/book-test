@@ -1,0 +1,229 @@
+"""Formal tests for the book validator.
+
+Fixtures are constructed from the SFEN/USI notation rules and the format
+definition in README.md, never copied from validator output.
+"""
+
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+# Load validator module from tools/
+ROOT = Path(__file__).resolve().parent.parent
+SPEC = importlib.util.spec_from_file_location(
+    "validate_book", ROOT / "tools" / "validate_book.py"
+)
+validate_book = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(validate_book)
+
+INITIAL = "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1"
+AFTER_7G7F = "lnsgkgsnl/1r5b1/ppppppppp/9/9/7P1/PPPPPPP1P/1B5R1/LNSGKGSNL w - 2"
+HEADER = validate_book.HEADER
+
+
+def book(*body_lines):
+    # Assemble a book file from body lines
+    return "\n".join([HEADER, *body_lines]) + "\n"
+
+
+class ParseBookTest(unittest.TestCase):
+    # Valid books
+    def test_valid_book_counts_positions_and_moves(self):
+        text = book(
+            f"sfen {INITIAL}",
+            "7g7f 0 32 1000",
+            "2g2f 5 28 800",
+            f"sfen {AFTER_7G7F}",
+            "8c8d 0 30 500",
+        )
+        self.assertEqual(validate_book.parse_book(text), (2, 3))
+
+    def test_blank_lines_and_comments_are_ignored(self):
+        text = book("", "# a comment", f"sfen {INITIAL}", "7g7f 0 0 0")
+        self.assertEqual(validate_book.parse_book(text), (1, 1))
+
+    def test_drop_and_promotion_moves_are_valid_usi(self):
+        # Position with a pawn in hand; drop syntax and promotion suffix
+        sfen = "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPP1/1B5R1/LNSGKGSNL b P 1"
+        text = book(f"sfen {sfen}", "P*5e 0 1 1", "8h2b+ 0 1 1")
+        self.assertEqual(validate_book.parse_book(text), (1, 2))
+
+    # Header and structure
+    def test_missing_header_is_rejected(self):
+        with self.assertRaises(validate_book.BookError):
+            validate_book.parse_book(f"sfen {INITIAL}\n7g7f 0 0 0\n")
+
+    def test_move_before_position_is_rejected(self):
+        with self.assertRaises(validate_book.BookError):
+            validate_book.parse_book(book("7g7f 0 0 0"))
+
+    def test_position_without_moves_is_rejected(self):
+        with self.assertRaises(validate_book.BookError):
+            validate_book.parse_book(book(f"sfen {INITIAL}", f"sfen {AFTER_7G7F}", "8c8d 0 0 0"))
+
+    def test_duplicate_position_ignoring_ply_is_rejected(self):
+        later = INITIAL.rsplit(" ", 1)[0] + " 9"
+        text = book(f"sfen {INITIAL}", "7g7f 0 0 0", f"sfen {later}", "2g2f 0 0 0")
+        with self.assertRaises(validate_book.BookError):
+            validate_book.parse_book(text)
+
+    def test_duplicate_move_is_rejected(self):
+        text = book(f"sfen {INITIAL}", "7g7f 0 0 0", "7g7f 1 2 3")
+        with self.assertRaises(validate_book.BookError):
+            validate_book.parse_book(text)
+
+    # Move line fields
+    def test_invalid_moves_are_rejected(self):
+        for move in ("7g7g", "K*5e", "7j7f", "0g7f", "7g7f++", "P*5"):
+            with self.subTest(move=move):
+                text = book(f"sfen {INITIAL}", f"{move} 0 0 0")
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.parse_book(text)
+
+    def test_move_fields_must_be_canonical_integers(self):
+        for line in ("7g7f x 0 0", "7g7f 0 -1 0", "7g7f 0 0 -1", "7g7f 01 0 0", "7g7f 0 0"):
+            with self.subTest(line=line):
+                text = book(f"sfen {INITIAL}", line)
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.parse_book(text)
+
+    def test_negative_value_is_allowed(self):
+        text = book(f"sfen {INITIAL}", "7g7f -120 10 3")
+        self.assertEqual(validate_book.parse_book(text), (1, 1))
+
+
+class SfenTest(unittest.TestCase):
+    # Board field
+    def test_rank_must_have_nine_squares(self):
+        with self.assertRaises(validate_book.BookError):
+            validate_book.parse_sfen("8/9/9/9/9/9/9/9/9 b - 1")
+
+    def test_board_must_have_nine_ranks(self):
+        with self.assertRaises(validate_book.BookError):
+            validate_book.parse_sfen("9/9/9/9/9/9/9/9 b - 1")
+
+    def test_consecutive_empty_digits_are_rejected(self):
+        with self.assertRaises(validate_book.BookError):
+            validate_book.parse_sfen("11p6/9/9/9/9/9/9/9/9 b - 1")
+
+    def test_gold_and_king_cannot_be_promoted(self):
+        for board in ("+G8/9/9/9/9/9/9/9/9", "+K8/9/9/9/9/9/9/9/9"):
+            with self.subTest(board=board):
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.parse_sfen(f"{board} b - 1")
+
+    def test_promoted_piece_is_allowed(self):
+        key = validate_book.parse_sfen("+P8/9/9/9/9/9/9/9/9 b - 1")
+        self.assertEqual(key[1], "b")
+
+    # Side, hands, ply
+    def test_side_must_be_b_or_w(self):
+        with self.assertRaises(validate_book.BookError):
+            validate_book.parse_sfen("9/9/9/9/9/9/9/9/9 x - 1")
+
+    def test_hands_canonical_order_and_counts(self):
+        validate_book.parse_sfen("9/9/9/9/9/9/9/9/9 b RB2P2p 1")
+        for hands in ("PR", "1P", "PP", "K", "2"):
+            with self.subTest(hands=hands):
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.parse_sfen(f"9/9/9/9/9/9/9/9/9 b {hands} 1")
+
+    def test_piece_inventory_is_an_upper_bound(self):
+        # Nineteen pawns exceed the physical set of eighteen
+        with self.assertRaises(validate_book.BookError):
+            validate_book.parse_sfen("9/9/9/9/9/9/9/9/9 b 19P 1")
+
+    def test_ply_must_be_positive(self):
+        for ply in ("0", "-1", "01", "x"):
+            with self.subTest(ply=ply):
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.parse_sfen(f"9/9/9/9/9/9/9/9/9 b - {ply}")
+
+    def test_position_key_ignores_ply(self):
+        self.assertEqual(
+            validate_book.parse_sfen(INITIAL),
+            validate_book.parse_sfen(INITIAL.rsplit(" ", 1)[0] + " 7"),
+        )
+
+
+class ManifestTest(unittest.TestCase):
+    # Build a temporary repository root per test
+    def make_root(self, sources, files):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "data").mkdir()
+        manifest = {"format": validate_book.MANIFEST_FORMAT, "sources": sources}
+        (root / "data" / "sources.json").write_text(json.dumps(manifest), encoding="utf-8")
+        for name, text in files.items():
+            (root / "data" / name).write_text(text, encoding="utf-8")
+        return root
+
+    def entry(self, **overrides):
+        # A complete provenance entry, overridable per test
+        base = {
+            "file": "book.db",
+            "title": "Example book",
+            "author": "Example author",
+            "source": "original",
+            "license": "CC0-1.0",
+        }
+        base.update(overrides)
+        return base
+
+    def test_valid_root(self):
+        root = self.make_root(
+            [self.entry()], {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")}
+        )
+        self.assertEqual(validate_book.validate_root(root), (1, 1, 1))
+
+    def test_empty_data_is_valid(self):
+        root = self.make_root([], {})
+        self.assertEqual(validate_book.validate_root(root), (0, 0, 0))
+
+    def test_unlisted_data_file_is_rejected(self):
+        root = self.make_root([], {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")})
+        with self.assertRaises(validate_book.BookError):
+            validate_book.validate_root(root)
+
+    def test_listed_missing_file_is_rejected(self):
+        root = self.make_root([self.entry()], {})
+        with self.assertRaises(validate_book.BookError):
+            validate_book.validate_root(root)
+
+    def test_non_cc0_license_is_rejected(self):
+        root = self.make_root(
+            [self.entry(license="MIT")],
+            {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")},
+        )
+        with self.assertRaises(validate_book.BookError):
+            validate_book.validate_root(root)
+
+    def test_external_source_needs_https_and_retrieval_date(self):
+        files = {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")}
+        for overrides in (
+            {"source": "http://example.invalid/book"},
+            {"source": "https://example.invalid/book"},
+            {"source": "https://example.invalid/book", "retrieved": "2026/12/31"},
+        ):
+            with self.subTest(overrides=overrides):
+                root = self.make_root([self.entry(**overrides)], files)
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.validate_root(root)
+
+    def test_external_source_with_provenance_is_valid(self):
+        root = self.make_root(
+            [
+                self.entry(
+                    source="https://example.invalid/book", retrieved="2026-12-31"
+                )
+            ],
+            {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")},
+        )
+        self.assertEqual(validate_book.validate_root(root), (1, 1, 1))
+
+
+if __name__ == "__main__":
+    unittest.main()

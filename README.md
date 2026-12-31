@@ -1,3 +1,81 @@
 # book-test
 
-[WIP] Shogi opening book
+[WIP] Shogi opening book data, dedicated to the public domain under CC0 1.0
+(see `LICENSE`). No book data has been imported yet; this repository first
+establishes the data format, the provenance rules, and a validator with
+formal tests.
+
+## Data format
+
+Book files live in `data/` as `*.db` text files in the YaneuraOu DB2016
+text format, so existing shogi engines can read them directly:
+
+```
+#YANEURAOU-DB2016 1.00
+sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
+7g7f 0 32 1000
+2g2f 5 28 800
+```
+
+- The first line is exactly `#YANEURAOU-DB2016 1.00`.
+- A position line is `sfen <SFEN>`, where SFEN is the four-field shogi
+  Forsyth-Edwards notation: board, side to move (`b`/`w`), pieces in hand
+  (`-` when empty), and ply. Hand pieces follow the canonical order
+  `R B G S N L P` per side, with a count prefix only for two or more.
+- Each position is followed by one or more move lines
+  `<move> <value> <depth> <num>`, where `move` is USI coordinate notation
+  (`7g7f`, `8h2b+` for promotion, `P*5e` for a drop), `value` is an integer,
+  and `depth` and `num` are non-negative integers.
+- Blank lines and `#` comment lines carry no data.
+- A position (identified by board, side to move, and hands; ply is not part
+  of the identity) appears at most once per file, and a move appears at most
+  once per position.
+- Piece counts never exceed the physical shogi set (P18 L4 N4 S4 G4 B2 R2
+  K2, promoted pieces counting as their unpromoted type).
+
+The validator checks notation and structure only. Whether a book move is
+legal in its position is not checked here; legality belongs to a shogi
+rules library.
+
+## Provenance
+
+Every `data/*.db` file must have exactly one entry in `data/sources.json`,
+and every entry must name an existing file. Data of unknown origin is not
+accepted. Each entry records:
+
+| Field | Meaning |
+| --- | --- |
+| `file` | Plain `*.db` file name under `data/` |
+| `title` | Title of the source work |
+| `author` | Author of the source work |
+| `source` | `original`, or the `https://` URL the data came from |
+| `license` | Must be `CC0-1.0` |
+| `retrieved` | Retrieval date `YYYY-MM-DD`; required for external sources |
+| `notes` | Optional free-form notes |
+
+CC0 only waives rights the dedicator actually holds, so an external source
+is admitted only when its own terms already place it under CC0 or the public
+domain; the manifest entry is the record of that check.
+
+## Validation
+
+Standard-library Python 3 only, no dependencies:
+
+```
+python3 tools/validate_book.py
+python3 -m unittest discover -s test -v
+```
+
+## Undefined
+
+These points are deliberately not decided yet; do not invent rules for them:
+
+- The scale and sign convention of `value`, and the exact semantics of
+  `depth` and `num` (including how a consumer should weight move choice).
+- Whether ply should matter for position identity in any consumer.
+- Mirror-symmetry deduplication of positions.
+- Handicap positions and other non-standard starting positions.
+- Which external sources to import, and how book files are split or named
+  beyond the `data/*.db` rule.
+- Binary book formats (for example YBB) and conversion to or from them.
+- Move ordering within a position.
