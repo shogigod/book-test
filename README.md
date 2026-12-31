@@ -96,7 +96,9 @@ Manifest integrity rules, all checked by the validator:
   Every entry is a regular file, never a symlink or a special file, so the
   bytes validated are the bytes stored in the repository.
 - The manifest is one JSON object; duplicate keys anywhere in it are
-  rejected instead of silently keeping the last value.
+  rejected instead of silently keeping the last value. Like a book file,
+  it is UTF-8 text whose lines end with LF or CRLF, including a final
+  newline at end of file, with no lone carriage return.
 - String fields carry no leading or trailing whitespace and no control
   characters (U+0000-U+001F, U+007F-U+009F). They are in Unicode NFC, so
   one work cannot enter twice under two normalizations of the same title
@@ -138,9 +140,11 @@ Manifest integrity rules, all checked by the validator:
   zone identifier, an explicit port is non-empty, has no leading zeros,
   and is never the default 443, percent-encoding uses uppercase hexadecimal digits
   and never encodes an unreserved character (`A`-`Z`, `a`-`z`, `0`-`9`,
-  `-`, `.`, `_`, `~`), no path segment is `.` or `..`, and characters
-  that are not URL characters at all (`<`, `>`, `"`, `{`, `}`, `|`, `^`,
-  `` ` ``, and a second `#`) do not appear.
+  `-`, `.`, `_`, `~`), the path is non-empty (a bare host is spelled
+  with its `/`), contains no `//` and no `.` or `..` segment, an empty
+  query or fragment (`?` or `#` with nothing after it) is not spelled
+  out, and characters that are not URL characters at all (`<`, `>`, `"`,
+  `{`, `}`, `|`, `^`, `` ` ``, and a second `#`) do not appear.
 - No two entries claim the same work: the (`title`, `author`, `source`)
   triple is unique across entries. How one work would be split across
   several files is undefined (see below), so one entry stands for one work.

@@ -212,7 +212,9 @@ class ManifestTest(unittest.TestCase):
         root = Path(tmp.name)
         (root / "data").mkdir()
         manifest = {"format": validate_book.MANIFEST_FORMAT, "sources": sources}
-        (root / "data" / "sources.json").write_text(json.dumps(manifest), encoding="utf-8")
+        (root / "data" / "sources.json").write_text(
+            json.dumps(manifest) + "\n", encoding="utf-8"
+        )
         for name, text in files.items():
             (root / "data" / name).write_text(text, encoding="utf-8")
         return root
@@ -416,7 +418,7 @@ class ManifestTest(unittest.TestCase):
         root = self.make_root([], {})
         (root / "data" / "sources.json").write_text(
             '{"format": "book-test-sources/1", "format": "book-test-sources/1",'
-            ' "sources": []}',
+            ' "sources": []}\n',
             encoding="utf-8",
         )
         with self.assertRaises(validate_book.BookError):
@@ -560,11 +562,6 @@ class ManifestTest(unittest.TestCase):
         root = self.make_root(
             [self.entry()], {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")}
         )
-        with unittest.mock.patch.object(
-            Path, "read_text", side_effect=PermissionError("denied")
-        ):
-            with self.assertRaises(validate_book.BookError):
-                validate_book.validate_root(root)
         with unittest.mock.patch(
             "builtins.open", side_effect=PermissionError("denied")
         ):
@@ -753,6 +750,46 @@ class ManifestTest(unittest.TestCase):
         )
         with self.assertRaises(validate_book.BookError):
             validate_book.validate_root(root)
+
+    def test_manifest_line_endings(self):
+        # LF or CRLF with a final newline, as for book files
+        root = self.make_root([], {})
+        manifest = root / "data" / "sources.json"
+        text = manifest.read_text(encoding="utf-8")
+        manifest.write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
+        self.assertEqual(validate_book.validate_root(root), (0, 0, 0))
+        manifest.write_bytes(text.rstrip("\n").encode("utf-8"))
+        with self.assertRaises(validate_book.BookError):
+            validate_book.validate_root(root)
+        manifest.write_bytes(text.replace("\n", "\r").encode("utf-8"))
+        with self.assertRaises(validate_book.BookError):
+            validate_book.validate_root(root)
+
+    def test_source_url_path_and_suffix_spelling(self):
+        files = {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")}
+        for source in (
+            "https://example.invalid",  # Bare host without its '/'
+            "https://example.invalid//book",  # Empty path segment
+            "https://example.invalid/book?",  # Empty query spelled out
+            "https://example.invalid/book#",  # Empty fragment spelled out
+            "https://example.invalid/book?#license",  # Empty query, fragment
+        ):
+            with self.subTest(source=source):
+                root = self.make_root(
+                    [self.entry(source=source, retrieved="2026-12-31")], files
+                )
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.validate_root(root)
+        for source in (
+            "https://example.invalid/",  # Root path spelled with '/'
+            "https://example.invalid/book?edition=2#license",
+            "https://example.invalid/book#what?",  # '?' inside a fragment
+        ):
+            with self.subTest(source=source):
+                root = self.make_root(
+                    [self.entry(source=source, retrieved="2026-12-31")], files
+                )
+                self.assertEqual(validate_book.validate_root(root), (1, 1, 1))
 
     def test_cli_takes_at_most_one_root_argument(self):
         root = self.make_root([], {})

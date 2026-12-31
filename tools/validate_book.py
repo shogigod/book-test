@@ -400,9 +400,11 @@ def _object_no_duplicates(pairs):
 
 
 def _read_utf8(path):
-    # Read UTF-8 text, reporting bad bytes as a validation error
+    # Read UTF-8 text untranslated, reporting bad bytes as a validation
+    # error; newline="" keeps CRLF and lone CR visible to the checks
     try:
-        return path.read_text(encoding="utf-8")
+        with open(path, encoding="utf-8", newline="") as handle:
+            return handle.read()
     except UnicodeDecodeError as error:
         raise BookError(f"file is not valid UTF-8: {error}", path) from error
     except OSError as error:
@@ -495,6 +497,19 @@ def _check_source_url(url, manifest_path):
     if any(segment in (".", "..") for segment in parts.path.split("/")):
         raise BookError(
             "manifest source URL path must not contain '.' or '..' segments",
+            manifest_path,
+        )
+    # Canonical path and suffixes: bare host spelled with '/', no '//',
+    # no empty query or fragment spelled out
+    if (
+        not parts.path
+        or "//" in parts.path
+        or url.split("#", 1)[0].endswith("?")
+        or ("#" in url and not parts.fragment)
+    ):
+        raise BookError(
+            "manifest source URL path must be non-empty without '//', "
+            "and an empty query or fragment must not be spelled out",
             manifest_path,
         )
     # Host grammar: DNS labels, dotted-quad IPv4, or bracketed IP literal
@@ -594,9 +609,18 @@ def validate_manifest(root):
             "missing provenance manifest (a regular file, not a symlink)",
             manifest_path,
         )
+    manifest_text = _read_utf8(manifest_path)
+    # Canonical text form, as for book files: LF/CRLF, final newline
+    if not manifest_text.endswith("\n"):
+        raise BookError("manifest must end with a newline", manifest_path)
+    for line in manifest_text.split("\n"):
+        if "\r" in line.removesuffix("\r"):
+            raise BookError(
+                "manifest contains a lone carriage return", manifest_path
+            )
     try:
         manifest = json.loads(
-            _read_utf8(manifest_path), object_pairs_hook=_object_no_duplicates
+            manifest_text, object_pairs_hook=_object_no_duplicates
         )
     except (json.JSONDecodeError, ValueError) as error:
         raise BookError(f"manifest is not valid JSON: {error}", manifest_path) from error
