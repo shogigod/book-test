@@ -632,6 +632,84 @@ class ManifestTest(unittest.TestCase):
                 with self.assertRaises(validate_book.BookError):
                     validate_book.validate_root(root)
 
+    def test_source_url_spelling_is_canonical(self):
+        files = {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")}
+        for source in (
+            "https://EXAMPLE.invalid/book",  # Host case respelling
+            "https://example.invalid:443/book",  # Default port spelled out
+            "https://example.invalid:0443/book",  # Port leading zero
+            "https://example.invalid/my%2fbook",  # Lowercase percent hex
+            "https://example.invalid/%62ook",  # Percent-encoded unreserved
+            "https://example.invalid/a/../book",  # Dot segment
+            "https://example.invalid/./book",  # Dot segment
+            "https://example.invalid/book#frag#ment",  # Second '#'
+            "https://example.invalid/<book>",  # Non-URL characters
+            "https://exa!mple.invalid/book",  # Punctuation in a host label
+            "https://[not-an-ip]/book",  # Bracketed non-address
+            "https://[0:0:0:0:0:0:0:1]/book",  # Uncompressed IPv6
+            "https://[FE80::1]/book",  # Uppercase IPv6
+            "https://[fe80::1%25eth0]/book",  # IPv6 zone identifier
+        ):
+            with self.subTest(source=source):
+                root = self.make_root(
+                    [self.entry(source=source, retrieved="2026-12-31")], files
+                )
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.validate_root(root)
+        for source in (
+            "https://example.invalid:8443/book",  # Non-default port
+            "https://example.invalid/my%2Fbook",  # Uppercase percent hex
+            "https://xn--r8jz45g.example.invalid/book",  # Punycode host
+            "https://[fe80::1]/book",  # Compressed lowercase IPv6
+        ):
+            with self.subTest(source=source):
+                root = self.make_root(
+                    [self.entry(source=source, retrieved="2026-12-31")], files
+                )
+                self.assertEqual(validate_book.validate_root(root), (1, 1, 1))
+
+    def test_source_url_must_be_ascii(self):
+        files = {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")}
+        for source in (
+            "https://例え.invalid/book",  # Internationalized host, not punycode
+            "https://example.invalid/将棋",  # Non-ASCII path, not encoded
+        ):
+            with self.subTest(source=source):
+                root = self.make_root(
+                    [self.entry(source=source, retrieved="2026-12-31")], files
+                )
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.validate_root(root)
+
+    def test_file_names_avoid_illegal_characters(self):
+        for name in ("bo:ok.db", "bo?ok.db", "bo*ok.db", 'bo"ok.db', "bo|ok.db"):
+            with self.subTest(name=name):
+                root = self.make_root(
+                    [self.entry(file=name)],
+                    {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")},
+                )
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.validate_root(root)
+
+    def test_tag_characters_and_noncharacters_are_rejected(self):
+        files = {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")}
+        for title in (
+            "Example\U000e0041book",  # Invisible tag character
+            "Example\U000e0001book",  # Language tag
+            "Example\ufdd0book",  # Noncharacter
+            "Example\ufffebook",  # Plane-ending noncharacter
+            "Example\U0001ffffbook",  # Plane-ending noncharacter
+        ):
+            with self.subTest(title=ascii(title)):
+                root = self.make_root([self.entry(title=title)], files)
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.validate_root(root)
+        # The same code points disguise a book comment just as well
+        with self.assertRaises(validate_book.BookError):
+            validate_book.parse_book(
+                book("# comment\U000e0041", f"sfen {INITIAL}", "7g7f 0 0 0")
+            )
+
     def test_cli_takes_at_most_one_root_argument(self):
         root = self.make_root([], {})
         self.assertEqual(validate_book.main(["validate_book.py", str(root)]), 0)

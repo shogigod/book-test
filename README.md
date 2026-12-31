@@ -48,9 +48,12 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
   Control characters (U+0000-U+001F and U+007F-U+009F) other than a tab
   inside a comment are not text data, and neither are the byte order mark
   (U+FEFF), the bidi embedding, override, and isolate controls
-  (U+202A-U+202E, U+2066-U+2069), or the line and paragraph separators
-  (U+2028, U+2029) anywhere in a book file, comments included: a comment
-  must not disguise the position and move lines around it. Digits in SFEN and move lines are
+  (U+202A-U+202E, U+2066-U+2069), the line and paragraph separators
+  (U+2028, U+2029), the invisible tag characters (U+E0001 and
+  U+E0020-U+E007F), or the Unicode noncharacters (U+FDD0-U+FDEF and every
+  code point ending in FFFE or FFFF) anywhere in a book file, comments
+  included: a comment must not disguise the position and move lines
+  around it, and noncharacters are not for interchange. Digits in SFEN and move lines are
   ASCII `0`-`9` only; other Unicode decimal digits are not SFEN/USI
   notation. Numeric fields have no validator-imposed length limit, so a
   canonical integer of any length is accepted here (the range a consumer
@@ -100,11 +103,15 @@ Manifest integrity rules, all checked by the validator:
   or author, and they contain only Unicode scalar values: a JSON escape
   naming a lone surrogate (U+D800-U+DFFF) is not text and is rejected, as
   are the byte order mark (U+FEFF), the bidi embedding, override, and
-  isolate controls (U+202A-U+202E, U+2066-U+2069), and the line and
-  paragraph separators (U+2028, U+2029), none of which may disguise the
-  recorded provenance. A `file` name has
+  isolate controls (U+202A-U+202E, U+2066-U+2069), the line and
+  paragraph separators (U+2028, U+2029), the invisible tag characters
+  (U+E0001 and U+E0020-U+E007F), and the Unicode noncharacters
+  (U+FDD0-U+FDEF and every code point ending in FFFE or FFFF), none of
+  which may disguise the recorded provenance. A `file` name has
   a non-empty stem, does not start with a dot, and contains no whitespace,
-  control character, or path separator (`/` or `\`). File names are
+  control character, path separator (`/` or `\`), or character that is
+  illegal in a file name on common filesystems (`<`, `>`, `:`, `"`, `|`,
+  `?`, `*`), so every listed file can be checked out as named. File names are
   unique under case folding, so two names cannot collide on a
   case-insensitive filesystem, and no stem is a reserved device name
   (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, in any case).
@@ -119,6 +126,17 @@ Manifest integrity rules, all checked by the validator:
   address with each part in 0-255 and no leading zeros, or a bracketed
   IP literal; an all-numeric host that is not a dotted quad is rejected,
   because parsers disagree on which address it names.
+  The spelling is canonical, so one source cannot enter twice under two
+  spellings of the same URL: the URL is ASCII only (an internationalized
+  host is written in punycode, other text percent-encoded), host labels
+  consist of lowercase letters, digits, and hyphens, a bracketed literal
+  is a valid IPv6 address in its compressed lowercase form without a
+  zone identifier, an explicit port has no leading zeros and is never
+  the default 443, percent-encoding uses uppercase hexadecimal digits
+  and never encodes an unreserved character (`A`-`Z`, `a`-`z`, `0`-`9`,
+  `-`, `.`, `_`, `~`), no path segment is `.` or `..`, and characters
+  that are not URL characters at all (`<`, `>`, `"`, `{`, `}`, `|`, `^`,
+  `` ` ``, and a second `#`) do not appear.
 - No two entries claim the same work: the (`title`, `author`, `source`)
   triple is unique across entries. How one work would be split across
   several files is undefined (see below), so one entry stands for one work.

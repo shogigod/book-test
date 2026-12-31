@@ -6,6 +6,7 @@ and the format definition in README.md, not from any book producer.
 """
 
 import datetime
+import ipaddress
 import json
 import re
 import sys
@@ -72,6 +73,10 @@ def _is_disguising(char):
         or 0x202A <= code <= 0x202E  # Bidi embedding and override controls
         or 0x2066 <= code <= 0x2069  # Bidi isolate controls
         or code in (0x2028, 0x2029)  # Line and paragraph separators
+        or code == 0xE0001  # Language tag: invisible, deprecated
+        or 0xE0020 <= code <= 0xE007F  # Tag characters: invisible text
+        or 0xFDD0 <= code <= 0xFDEF  # Noncharacters: not for interchange
+        or code & 0xFFFE == 0xFFFE  # Plane-ending noncharacters FFFE/FFFF
     )
 
 
@@ -428,6 +433,35 @@ def _check_source_url(url, manifest_path):
             "manifest source URL must not contain whitespace or control characters",
             manifest_path,
         )
+    # Canonical spelling: ASCII only, no non-URL characters, one fragment
+    if not url.isascii() or any(char in '<>"{}|^`' for char in url):
+        raise BookError(
+            "manifest source URL must be ASCII without non-URL characters "
+            "(punycode host, percent-encoded text)",
+            manifest_path,
+        )
+    if url.count("#") > 1:
+        raise BookError(
+            "manifest source URL must not contain a second '#'",
+            manifest_path,
+        )
+    # Canonical percent-encoding: uppercase hex, unreserved spelled literally
+    for match in re.finditer(r"%([0-9A-Fa-f]{2})", url):
+        hex_digits = match.group(1)
+        if hex_digits != hex_digits.upper():
+            raise BookError(
+                "manifest source URL percent-encoding must use uppercase "
+                "hexadecimal digits",
+                manifest_path,
+            )
+        if chr(int(hex_digits, 16)) in (
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+        ):
+            raise BookError(
+                "manifest source URL must not percent-encode an unreserved "
+                "character",
+                manifest_path,
+            )
     try:
         parts = urlsplit(url)
         port = parts.port  # Raises ValueError on a malformed port
@@ -444,10 +478,65 @@ def _check_source_url(url, manifest_path):
         )
     if port is not None and not 1 <= port <= 65535:
         raise BookError("manifest source URL port is out of range", manifest_path)
+    # Canonical port spelling: no leading zeros, never the default 443
+    if port is not None:
+        netloc = parts.netloc.rsplit("@", 1)[-1]
+        if netloc.startswith("["):
+            port_text = netloc.split("]", 1)[1].removeprefix(":")
+        else:
+            port_text = netloc.rsplit(":", 1)[1]
+        if port_text != str(port) or port == 443:
+            raise BookError(
+                "manifest source URL port must have no leading zeros and "
+                "must not spell the default port 443",
+                manifest_path,
+            )
+    # No dot segments: /a/../b and /b are one source spelled twice
+    if any(segment in (".", "..") for segment in parts.path.split("/")):
+        raise BookError(
+            "manifest source URL path must not contain '.' or '..' segments",
+            manifest_path,
+        )
     # Host grammar: DNS labels, dotted-quad IPv4, or bracketed IP literal
+    # Raw spelling from the netloc: urlsplit lowercases hostname, which
+    # would hide a non-canonical uppercase host
+    raw_netloc = parts.netloc.rsplit("@", 1)[-1]
+    if raw_netloc.startswith("["):
+        raw_host = raw_netloc[1:].split("]", 1)[0]
+        bracketed = True
+    else:
+        raw_host = raw_netloc.rsplit(":", 1)[0] if port is not None else raw_netloc
+        bracketed = False
     host = parts.hostname
+    if bracketed and ":" not in raw_host:
+        raise BookError(
+            "manifest source URL bracketed host must be an IPv6 literal",
+            manifest_path,
+        )
+    if ":" in host:
+        # Bracketed literal: valid IPv6, compressed lowercase, no zone id
+        if "%" in raw_host:
+            raise BookError(
+                "manifest source URL IPv6 host must not carry a zone "
+                "identifier",
+                manifest_path,
+            )
+        try:
+            address = ipaddress.IPv6Address(raw_host)
+        except ValueError:
+            raise BookError(
+                "manifest source URL bracketed host must be a valid IPv6 "
+                "address without a zone identifier",
+                manifest_path,
+            ) from None
+        if str(address) != raw_host:
+            raise BookError(
+                "manifest source URL IPv6 host must use its compressed "
+                "lowercase form",
+                manifest_path,
+            )
     if ":" not in host:  # A colon means a bracketed IP literal
-        labels = host.split(".")
+        labels = raw_host.split(".")
         if all(label.isascii() and label.isdigit() for label in labels):
             # All-numeric hosts are addresses; only a dotted quad is clear
             if len(labels) != 4 or any(
@@ -462,12 +551,21 @@ def _check_source_url(url, manifest_path):
                     manifest_path,
                 )
         elif any(
-            not label or "_" in label or label.startswith("-") or label.endswith("-")
+            not label
+            or label.startswith("-")
+            or label.endswith("-")
+            or any(
+                char not in "abcdefghijklmnopqrstuvwxyz0123456789-"
+                for char in label
+            )
             for label in labels
         ):
+            # Lowercase letters, digits, hyphens only: no underscores, no
+            # uppercase respelling, no other punctuation in a host label
             raise BookError(
-                "manifest source URL host labels must be non-empty, without "
-                "underscores or leading/trailing hyphens",
+                "manifest source URL host labels must be non-empty lowercase "
+                "letters, digits, and hyphens, without leading or trailing "
+                "hyphens",
                 manifest_path,
             )
 
@@ -571,11 +669,13 @@ def validate_manifest(root):
             or name.startswith(".")
             or "\\" in name
             or any(char.isspace() or _is_control(char) for char in name)
+            or any(char in '<>:"|?*' for char in name)
         ):
             raise BookError(
                 f"manifest file {name!r} must be a plain .db file name under data/ "
                 "with a non-empty stem, no leading dot, no whitespace or "
-                "control character, and no path separator",
+                "control character, no path separator, and no character "
+                "illegal in a file name on common filesystems",
                 manifest_path,
             )
         # Reserved device stems cannot be checked out on every filesystem
