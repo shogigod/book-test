@@ -27,6 +27,8 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
   (`7g7f`, `8h2b+` for promotion, `P*5e` for a drop), `value` is an integer,
   and `depth` and `num` are non-negative integers.
 - Blank lines and `#` comment lines carry no data.
+- A book file contains at least one position; a header-only file is not
+  book data. Book files and the manifest are UTF-8 text.
 - A position (identified by board, side to move, and hands; ply is not part
   of the identity) appears at most once across all book files, and a move
   appears at most once per position.
@@ -50,12 +52,27 @@ accepted. Each entry records:
 | `author` | Author of the source work |
 | `source` | `original`, or the `https://` URL the data came from |
 | `license` | Must be `CC0-1.0` |
-| `retrieved` | Retrieval date `YYYY-MM-DD`; required for external sources |
-| `notes` | Optional free-form notes |
+| `retrieved` | Retrieval date `YYYY-MM-DD`; required for external sources, absent for `original` |
+| `notes` | Optional free-form notes; non-empty when present |
 
 CC0 only waives rights the dedicator actually holds, so an external source
 is admitted only when its own terms already place it under CC0 or the public
 domain; the manifest entry is the record of that check.
+
+Manifest integrity rules, all checked by the validator:
+
+- `data/` contains only `sources.json` and the listed `*.db` files: no
+  other files and no subdirectories, so no data can hide outside provenance.
+- The manifest is one JSON object; duplicate keys anywhere in it are
+  rejected instead of silently keeping the last value.
+- String fields carry no leading or trailing whitespace. A `file` name has
+  a non-empty stem, does not start with a dot, and contains no whitespace.
+- An external `source` is a well-formed `https://` URL with a host, no
+  embedded credentials, no whitespace or control characters, and a valid
+  port when one is present.
+- No two entries claim the same work: the (`title`, `author`, `source`)
+  triple is unique across entries. How one work would be split across
+  several files is undefined (see below), so one entry stands for one work.
 
 ## Validation
 

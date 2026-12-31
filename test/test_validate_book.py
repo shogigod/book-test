@@ -228,7 +228,7 @@ class ManifestTest(unittest.TestCase):
         # Same position in two files, differing only in ply, is one position
         later = INITIAL.rsplit(" ", 1)[0] + " 9"
         root = self.make_root(
-            [self.entry(file="a.db"), self.entry(file="b.db")],
+            [self.entry(file="a.db", title="Book A"), self.entry(file="b.db", title="Book B")],
             {
                 "a.db": book(f"sfen {INITIAL}", "7g7f 0 0 0"),
                 "b.db": book(f"sfen {later}", "2g2f 0 0 0"),
@@ -242,7 +242,7 @@ class ManifestTest(unittest.TestCase):
 
     def test_distinct_positions_across_files_are_valid(self):
         root = self.make_root(
-            [self.entry(file="a.db"), self.entry(file="b.db")],
+            [self.entry(file="a.db", title="Book A"), self.entry(file="b.db", title="Book B")],
             {
                 "a.db": book(f"sfen {INITIAL}", "7g7f 0 0 0"),
                 "b.db": book(f"sfen {AFTER_7G7F}", "8c8d 0 0 0"),
@@ -271,6 +271,104 @@ class ManifestTest(unittest.TestCase):
             [self.entry(notes=42)],
             {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")},
         )
+        with self.assertRaises(validate_book.BookError):
+            validate_book.validate_root(root)
+
+    # Manifest integrity rules from README
+    def test_header_only_book_is_rejected(self):
+        with self.assertRaises(validate_book.BookError):
+            validate_book.parse_book(book("# only a comment"))
+
+    def test_duplicate_work_triple_is_rejected(self):
+        root = self.make_root(
+            [self.entry(file="a.db"), self.entry(file="b.db")],
+            {
+                "a.db": book(f"sfen {INITIAL}", "7g7f 0 0 0"),
+                "b.db": book(f"sfen {AFTER_7G7F}", "8c8d 0 0 0"),
+            },
+        )
+        with self.assertRaises(validate_book.BookError):
+            validate_book.validate_root(root)
+
+    def test_same_title_different_author_is_valid(self):
+        root = self.make_root(
+            [
+                self.entry(file="a.db", author="Author A"),
+                self.entry(file="b.db", author="Author B"),
+            ],
+            {
+                "a.db": book(f"sfen {INITIAL}", "7g7f 0 0 0"),
+                "b.db": book(f"sfen {AFTER_7G7F}", "8c8d 0 0 0"),
+            },
+        )
+        self.assertEqual(validate_book.validate_root(root), (2, 2, 2))
+
+    def test_source_url_must_be_well_formed_https(self):
+        files = {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")}
+        for source in (
+            "https://",
+            "https:///book",
+            "https://exa mple.invalid/book",
+            "https://user:secret@example.invalid/book",
+            "https://example.invalid:99999/book",
+            "https://example.invalid:notaport/book",
+        ):
+            with self.subTest(source=source):
+                root = self.make_root(
+                    [self.entry(source=source, retrieved="2026-12-31")], files
+                )
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.validate_root(root)
+
+    def test_original_source_must_not_carry_retrieved(self):
+        root = self.make_root(
+            [self.entry(retrieved="2026-12-31")],
+            {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")},
+        )
+        with self.assertRaises(validate_book.BookError):
+            validate_book.validate_root(root)
+
+    def test_string_fields_have_no_surrounding_whitespace(self):
+        files = {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")}
+        for overrides in ({"title": " Example book"}, {"notes": " "}, {"notes": ""}):
+            with self.subTest(overrides=overrides):
+                root = self.make_root([self.entry(**overrides)], files)
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.validate_root(root)
+
+    def test_file_name_needs_a_stem_and_no_whitespace(self):
+        for name in (".db", ".book.db", "my book.db", "dir/book.db"):
+            with self.subTest(name=name):
+                root = self.make_root(
+                    [self.entry(file=name)],
+                    {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")},
+                )
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.validate_root(root)
+
+    def test_unexpected_data_entries_are_rejected(self):
+        root = self.make_root([], {})
+        (root / "data" / "stray.txt").write_text("x", encoding="utf-8")
+        with self.assertRaises(validate_book.BookError):
+            validate_book.validate_root(root)
+        root = self.make_root([], {})
+        (root / "data" / "subdir").mkdir()
+        with self.assertRaises(validate_book.BookError):
+            validate_book.validate_root(root)
+
+    def test_duplicate_manifest_keys_are_rejected(self):
+        root = self.make_root([], {})
+        (root / "data" / "sources.json").write_text(
+            '{"format": "book-test-sources/1", "format": "book-test-sources/1",'
+            ' "sources": []}',
+            encoding="utf-8",
+        )
+        with self.assertRaises(validate_book.BookError):
+            validate_book.validate_root(root)
+
+    def test_non_utf8_book_is_a_validation_error(self):
+        root = self.make_root([self.entry()], {})
+        (root / "data" / "book.db").write_bytes(b"#YANEURAOU-DB2016 1.00\n\xff\n")
         with self.assertRaises(validate_book.BookError):
             validate_book.validate_root(root)
 

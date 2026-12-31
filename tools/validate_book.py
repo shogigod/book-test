@@ -10,6 +10,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # Format constants
 HEADER = "#YANEURAOU-DB2016 1.00"
@@ -236,7 +237,53 @@ def parse_book(text, source="<book>", seen_positions=None):
             current_moves.add(move)
             moves += 1
     close_position()
+    if positions == 0:
+        # A header-only file carries no book data
+        raise BookError("book file has no positions", source, 1)
     return positions, moves
+
+
+def _object_no_duplicates(pairs):
+    # Reject duplicate JSON keys instead of keeping the last value
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate key {key!r}")
+        result[key] = value
+    return result
+
+
+def _read_utf8(path):
+    # Read UTF-8 text, reporting bad bytes as a validation error
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise BookError(f"file is not valid UTF-8: {error}", path) from error
+
+
+def _check_source_url(url, manifest_path):
+    # External source: well-formed https URL, host present, no credentials
+    if any(char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F for char in url):
+        raise BookError(
+            "manifest source URL must not contain whitespace or control characters",
+            manifest_path,
+        )
+    try:
+        parts = urlsplit(url)
+        port = parts.port  # Raises ValueError on a malformed port
+    except ValueError as error:
+        raise BookError(f"manifest source is not a valid URL: {error}", manifest_path) from error
+    if parts.scheme != "https" or not parts.hostname:
+        raise BookError(
+            "manifest source must be 'original' or an https URL with a host",
+            manifest_path,
+        )
+    if parts.username is not None or parts.password is not None:
+        raise BookError(
+            "manifest source URL must not embed credentials", manifest_path
+        )
+    if port is not None and not 1 <= port <= 65535:
+        raise BookError("manifest source URL port is out of range", manifest_path)
 
 
 def validate_manifest(root):
@@ -247,8 +294,10 @@ def validate_manifest(root):
     if not manifest_path.is_file():
         raise BookError("missing provenance manifest", manifest_path)
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as error:
+        manifest = json.loads(
+            _read_utf8(manifest_path), object_pairs_hook=_object_no_duplicates
+        )
+    except (json.JSONDecodeError, ValueError) as error:
         raise BookError(f"manifest is not valid JSON: {error}", manifest_path) from error
 
     # Manifest shape
@@ -263,6 +312,7 @@ def validate_manifest(root):
         raise BookError("manifest 'sources' must be a list", manifest_path)
 
     listed = {}
+    works = set()
     for entry in manifest["sources"]:
         if not isinstance(entry, dict):
             raise BookError("manifest source entry must be an object", manifest_path)
@@ -275,9 +325,15 @@ def validate_manifest(root):
                 manifest_path,
             )
         for key in required:
-            if not isinstance(entry[key], str) or not entry[key].strip():
+            if (
+                not isinstance(entry[key], str)
+                or not entry[key].strip()
+                or entry[key] != entry[key].strip()
+            ):
                 raise BookError(
-                    f"manifest entry {key!r} must be a non-empty string", manifest_path
+                    f"manifest entry {key!r} must be a non-empty string "
+                    "without leading or trailing whitespace",
+                    manifest_path,
                 )
         if entry["license"] != REQUIRED_LICENSE:
             raise BookError(
@@ -285,8 +341,16 @@ def validate_manifest(root):
                 manifest_path,
             )
         # Optional fields keep their declared types when present
-        if "notes" in entry and not isinstance(entry["notes"], str):
-            raise BookError("manifest entry 'notes' must be a string", manifest_path)
+        if "notes" in entry and (
+            not isinstance(entry["notes"], str)
+            or not entry["notes"].strip()
+            or entry["notes"] != entry["notes"].strip()
+        ):
+            raise BookError(
+                "manifest entry 'notes' must be a non-empty string "
+                "without leading or trailing whitespace",
+                manifest_path,
+            )
         if "retrieved" in entry:
             retrieved = entry["retrieved"]
             valid_date = isinstance(retrieved, str) and bool(DATE_RE.match(retrieved))
@@ -301,26 +365,57 @@ def validate_manifest(root):
                     manifest_path,
                 )
         # Provenance: an original work, or an https source with a retrieval date
-        if entry["source"] != "original":
-            if not entry["source"].startswith("https://"):
+        if entry["source"] == "original":
+            if "retrieved" in entry:
                 raise BookError(
-                    "manifest source must be 'original' or an https URL", manifest_path
+                    "original data has no retrieval date; 'retrieved' is only "
+                    "for external sources",
+                    manifest_path,
                 )
+        else:
+            _check_source_url(entry["source"], manifest_path)
             if "retrieved" not in entry:
                 raise BookError(
                     "externally sourced data needs a 'retrieved' date (YYYY-MM-DD)",
                     manifest_path,
                 )
         name = entry["file"]
-        if Path(name).name != name or not name.endswith(".db"):
+        if (
+            Path(name).name != name
+            or not name.endswith(".db")
+            or name == ".db"
+            or name.startswith(".")
+            or any(char.isspace() for char in name)
+        ):
             raise BookError(
-                f"manifest file {name!r} must be a plain .db file name under data/",
+                f"manifest file {name!r} must be a plain .db file name under data/ "
+                "with a non-empty stem, no leading dot, and no whitespace",
                 manifest_path,
             )
         if name in listed:
             raise BookError(f"duplicate manifest entry for {name!r}", manifest_path)
+        # One entry stands for one work until file splitting is defined
+        work = (entry["title"], entry["author"], entry["source"])
+        if work in works:
+            raise BookError(
+                f"duplicate manifest work {work[0]!r} by {work[1]!r} "
+                f"from {work[2]!r}",
+                manifest_path,
+            )
+        works.add(work)
         listed[name] = entry
 
+    # data/ holds only the manifest and listed .db files: nothing unprovenanced
+    if data_dir.is_dir():
+        for path in sorted(data_dir.iterdir()):
+            if path.name == "sources.json":
+                continue
+            if path.is_dir() or not path.name.endswith(".db"):
+                raise BookError(
+                    f"unexpected entry {path.name!r} in data/; only sources.json "
+                    "and listed .db files belong there",
+                    manifest_path,
+                )
     # Every data file listed, every listed file present: no unknown provenance
     on_disk = {path.name for path in data_dir.glob("*.db")} if data_dir.is_dir() else set()
     for name in sorted(on_disk - set(listed)):
@@ -341,7 +436,7 @@ def validate_root(root):
     for name in sorted(listed):
         path = root / "data" / name
         positions, moves = parse_book(
-            path.read_text(encoding="utf-8"), path, seen_positions
+            _read_utf8(path), path, seen_positions
         )
         total_positions += positions
         total_moves += moves
