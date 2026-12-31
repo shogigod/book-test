@@ -571,6 +571,67 @@ class ManifestTest(unittest.TestCase):
             with self.assertRaises(validate_book.BookError):
                 validate_book.validate_root(root)
 
+    def test_book_lines_reject_disguising_code_points(self):
+        # Even a comment must not disguise the data lines around it
+        for char in ("\ufeff", "\u202e", "\u2066", "\u2028", "\u2029"):
+            with self.subTest(char=ascii(char)):
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.parse_book(
+                        book(f"# comment{char}", f"sfen {INITIAL}", "7g7f 0 0 0")
+                    )
+
+    def test_source_url_host_grammar(self):
+        files = {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")}
+        for source in (
+            "https://exa_mple.invalid/book",  # Underscore label
+            "https://example..invalid/book",  # Empty label
+            "https://-example.invalid/book",  # Leading hyphen
+            "https://example-.invalid/book",  # Trailing hyphen
+            "https://example.invalid./book",  # Trailing dot: empty label
+            "https://999.1.1.1/book",  # IPv4 part out of range
+            "https://01.2.3.4/book",  # IPv4 leading zero
+            "https://12345/book",  # All-numeric, not a dotted quad
+        ):
+            with self.subTest(source=source):
+                root = self.make_root(
+                    [self.entry(source=source, retrieved="2026-12-31")], files
+                )
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.validate_root(root)
+        for source in (
+            "https://192.168.0.1/book",  # Dotted-quad IPv4
+            "https://[::1]/book",  # Bracketed IP literal
+            "https://sub.example.invalid/book",  # Ordinary DNS name
+        ):
+            with self.subTest(source=source):
+                root = self.make_root(
+                    [self.entry(source=source, retrieved="2026-12-31")], files
+                )
+                self.assertEqual(validate_book.validate_root(root), (1, 1, 1))
+
+    def test_file_names_do_not_collide_or_use_reserved_stems(self):
+        # Case-fold collision: distinct here, one file on other filesystems
+        root = self.make_root(
+            [
+                self.entry(file="book.db", title="Book A"),
+                self.entry(file="BOOK.db", title="Book B"),
+            ],
+            {
+                "book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0"),
+                "BOOK.db": book(f"sfen {AFTER_7G7F}", "8c8d 0 0 0"),
+            },
+        )
+        with self.assertRaises(validate_book.BookError):
+            validate_book.validate_root(root)
+        for name in ("CON.db", "nul.db", "Com1.db", "LPT9.db"):
+            with self.subTest(name=name):
+                root = self.make_root(
+                    [self.entry(file=name)],
+                    {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")},
+                )
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.validate_root(root)
+
     def test_cli_takes_at_most_one_root_argument(self):
         root = self.make_root([], {})
         self.assertEqual(validate_book.main(["validate_book.py", str(root)]), 0)

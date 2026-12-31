@@ -46,7 +46,11 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
   leading or trailing whitespace, fields are separated by single spaces,
   and lines end with LF or CRLF, including a final newline at end of file.
   Control characters (U+0000-U+001F and U+007F-U+009F) other than a tab
-  inside a comment are not text data. Digits in SFEN and move lines are
+  inside a comment are not text data, and neither are the byte order mark
+  (U+FEFF), the bidi embedding, override, and isolate controls
+  (U+202A-U+202E, U+2066-U+2069), or the line and paragraph separators
+  (U+2028, U+2029) anywhere in a book file, comments included: a comment
+  must not disguise the position and move lines around it. Digits in SFEN and move lines are
   ASCII `0`-`9` only; other Unicode decimal digits are not SFEN/USI
   notation. Numeric fields have no validator-imposed length limit, so a
   canonical integer of any length is accepted here (the range a consumer
@@ -100,13 +104,21 @@ Manifest integrity rules, all checked by the validator:
   paragraph separators (U+2028, U+2029), none of which may disguise the
   recorded provenance. A `file` name has
   a non-empty stem, does not start with a dot, and contains no whitespace,
-  control character, or path separator (`/` or `\`).
+  control character, or path separator (`/` or `\`). File names are
+  unique under case folding, so two names cannot collide on a
+  case-insensitive filesystem, and no stem is a reserved device name
+  (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, in any case).
 - An external `source` is a well-formed `https://` URL with a host, no
   embedded credentials, no whitespace or control characters, and a valid
   port when one is present. The scheme is the literal lowercase
   `https://`; a backslash anywhere in the URL is rejected, because URL
   parsers disagree on whether it separates the authority, and every `%`
   is followed by two hexadecimal digits, as percent-encoding requires.
+  The host is a DNS name of non-empty labels without underscores and
+  without a leading or trailing hyphen in any label, a dotted-quad IPv4
+  address with each part in 0-255 and no leading zeros, or a bracketed
+  IP literal; an all-numeric host that is not a dotted quad is rejected,
+  because parsers disagree on which address it names.
 - No two entries claim the same work: the (`title`, `author`, `source`)
   triple is unique across entries. How one work would be split across
   several files is undefined (see below), so one entry stands for one work.

@@ -24,6 +24,10 @@ PROMOTABLE = set("PLNSBR")
 BOARD_PIECES = set("PLNSGBRKplnsgbrk")
 HAND_ORDER = "RBGSNLP"  # Canonical SFEN hand order, per side
 DROP_PIECES = set("PLNSGBR")
+# Reserved device-name stems, unusable as file names on some filesystems
+RESERVED_STEMS = {"CON", "PRN", "AUX", "NUL"} | {
+    f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in range(1, 10)
+}
 
 MOVE_RE = re.compile(r"^(?:[1-9][a-i][1-9][a-i]\+?|[PLNSGBR]\*[1-9][a-i])$")
 INT_RE = re.compile(r"^(?:0|-?[1-9][0-9]*)$")  # Canonical: no -0, no leading zeros
@@ -251,6 +255,13 @@ def _check_line_text(line, source, number):
             raise BookError(
                 f"line contains control character U+{ord(char):04X}", source, number
             )
+        if _is_disguising(char):
+            # A comment must not disguise the data lines around it
+            raise BookError(
+                f"line contains disguising code point U+{ord(char):04X}",
+                source,
+                number,
+            )
     if "\t" in line and not line.startswith("#"):
         raise BookError("tab is only allowed inside a comment line", source, number)
 
@@ -433,6 +444,32 @@ def _check_source_url(url, manifest_path):
         )
     if port is not None and not 1 <= port <= 65535:
         raise BookError("manifest source URL port is out of range", manifest_path)
+    # Host grammar: DNS labels, dotted-quad IPv4, or bracketed IP literal
+    host = parts.hostname
+    if ":" not in host:  # A colon means a bracketed IP literal
+        labels = host.split(".")
+        if all(label.isascii() and label.isdigit() for label in labels):
+            # All-numeric hosts are addresses; only a dotted quad is clear
+            if len(labels) != 4 or any(
+                len(label) > 3
+                or int(label) > 255
+                or (len(label) > 1 and label.startswith("0"))
+                for label in labels
+            ):
+                raise BookError(
+                    "manifest source URL numeric host must be a dotted-quad "
+                    "IPv4 address without leading zeros",
+                    manifest_path,
+                )
+        elif any(
+            not label or "_" in label or label.startswith("-") or label.endswith("-")
+            for label in labels
+        ):
+            raise BookError(
+                "manifest source URL host labels must be non-empty, without "
+                "underscores or leading/trailing hyphens",
+                manifest_path,
+            )
 
 
 def validate_manifest(root):
@@ -464,6 +501,7 @@ def validate_manifest(root):
         raise BookError("manifest 'sources' must be a list", manifest_path)
 
     listed = {}
+    listed_folded = set()  # Case-folded names: no filesystem collision
     works = set()
     for entry in manifest["sources"]:
         if not isinstance(entry, dict):
@@ -540,8 +578,21 @@ def validate_manifest(root):
                 "control character, and no path separator",
                 manifest_path,
             )
+        # Reserved device stems cannot be checked out on every filesystem
+        if name[: -len(".db")].upper() in RESERVED_STEMS:
+            raise BookError(
+                f"manifest file {name!r} has a reserved device-name stem",
+                manifest_path,
+            )
         if name in listed:
             raise BookError(f"duplicate manifest entry for {name!r}", manifest_path)
+        if name.casefold() in listed_folded:
+            raise BookError(
+                f"manifest file {name!r} collides with another file name "
+                "under case folding",
+                manifest_path,
+            )
+        listed_folded.add(name.casefold())
         # One entry stands for one work until file splitting is defined
         work = (entry["title"], entry["author"], entry["source"])
         if work in works:
