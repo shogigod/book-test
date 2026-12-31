@@ -710,6 +710,50 @@ class ManifestTest(unittest.TestCase):
                 book("# comment\U000e0041", f"sfen {INITIAL}", "7g7f 0 0 0")
             )
 
+    def test_source_url_host_and_port_limits(self):
+        files = {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")}
+        for source in (
+            "https://example.invalid:/book",  # Empty port
+            "https://[::1]:/book",  # Empty port after a literal
+            "https://" + "a" * 64 + ".invalid/book",  # Label over 63 chars
+            "https://0x7f.1/book",  # Hex address spelling, not a quad
+            "https://0x7f000001/book",  # Single-number address spelling
+            "https://example.123/book",  # Host ending in a number
+        ):
+            with self.subTest(source=source):
+                root = self.make_root(
+                    [self.entry(source=source, retrieved="2026-12-31")], files
+                )
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.validate_root(root)
+        # A 63-character label is exactly at the DNS limit and stays valid
+        root = self.make_root(
+            [
+                self.entry(
+                    source="https://" + "a" * 63 + ".invalid/book",
+                    retrieved="2026-12-31",
+                )
+            ],
+            files,
+        )
+        self.assertEqual(validate_book.validate_root(root), (1, 1, 1))
+
+    def test_file_name_byte_length_limit(self):
+        # 252 ASCII stem bytes + ".db" is exactly 255 bytes and valid;
+        # one more byte cannot be checked out under that name
+        stem = "a" * 252
+        root = self.make_root(
+            [self.entry(file=stem + ".db")],
+            {stem + ".db": book(f"sfen {INITIAL}", "7g7f 0 0 0")},
+        )
+        self.assertEqual(validate_book.validate_root(root), (1, 1, 1))
+        root = self.make_root(
+            [self.entry(file="a" + stem + ".db")],
+            {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")},
+        )
+        with self.assertRaises(validate_book.BookError):
+            validate_book.validate_root(root)
+
     def test_cli_takes_at_most_one_root_argument(self):
         root = self.make_root([], {})
         self.assertEqual(validate_book.main(["validate_book.py", str(root)]), 0)

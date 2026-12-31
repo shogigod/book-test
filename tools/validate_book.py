@@ -508,6 +508,11 @@ def _check_source_url(url, manifest_path):
         raw_host = raw_netloc.rsplit(":", 1)[0] if port is not None else raw_netloc
         bracketed = False
     host = parts.hostname
+    if raw_netloc.endswith(":"):
+        # A trailing colon spells an empty port, which urlsplit hides
+        raise BookError(
+            "manifest source URL port must not be empty", manifest_path
+        )
     if bracketed and ":" not in raw_host:
         raise BookError(
             "manifest source URL bracketed host must be an IPv6 literal",
@@ -550,8 +555,17 @@ def _check_source_url(url, manifest_path):
                     "IPv4 address without leading zeros",
                     manifest_path,
                 )
+        elif re.fullmatch(r"[0-9]+|0[xX][0-9A-Fa-f]+", labels[-1]):
+            # Ends in a number but is not a dotted quad: address parsers
+            # disagree on hosts like 0x7f.1 or 127.1
+            raise BookError(
+                "manifest source URL host ending in a number must be a "
+                "dotted-quad IPv4 address",
+                manifest_path,
+            )
         elif any(
             not label
+            or len(label) > 63
             or label.startswith("-")
             or label.endswith("-")
             or any(
@@ -564,8 +578,8 @@ def _check_source_url(url, manifest_path):
             # uppercase respelling, no other punctuation in a host label
             raise BookError(
                 "manifest source URL host labels must be non-empty lowercase "
-                "letters, digits, and hyphens, without leading or trailing "
-                "hyphens",
+                "letters, digits, and hyphens of at most 63 characters, "
+                "without leading or trailing hyphens",
                 manifest_path,
             )
 
@@ -670,12 +684,14 @@ def validate_manifest(root):
             or "\\" in name
             or any(char.isspace() or _is_control(char) for char in name)
             or any(char in '<>:"|?*' for char in name)
+            or len(name.encode("utf-8")) > 255
         ):
             raise BookError(
                 f"manifest file {name!r} must be a plain .db file name under data/ "
                 "with a non-empty stem, no leading dot, no whitespace or "
-                "control character, no path separator, and no character "
-                "illegal in a file name on common filesystems",
+                "control character, no path separator, no character "
+                "illegal in a file name on common filesystems, and at most "
+                "255 bytes in UTF-8",
                 manifest_path,
             )
         # Reserved device stems cannot be checked out on every filesystem

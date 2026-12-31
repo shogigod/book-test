@@ -111,7 +111,8 @@ Manifest integrity rules, all checked by the validator:
   a non-empty stem, does not start with a dot, and contains no whitespace,
   control character, path separator (`/` or `\`), or character that is
   illegal in a file name on common filesystems (`<`, `>`, `:`, `"`, `|`,
-  `?`, `*`), so every listed file can be checked out as named. File names are
+  `?`, `*`), and is at most 255 bytes in UTF-8, so every listed file can
+  be checked out as named. File names are
   unique under case folding, so two names cannot collide on a
   case-insensitive filesystem, and no stem is a reserved device name
   (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, in any case).
@@ -129,10 +130,13 @@ Manifest integrity rules, all checked by the validator:
   The spelling is canonical, so one source cannot enter twice under two
   spellings of the same URL: the URL is ASCII only (an internationalized
   host is written in punycode, other text percent-encoded), host labels
-  consist of lowercase letters, digits, and hyphens, a bracketed literal
+  consist of lowercase letters, digits, and hyphens and are at most 63
+  characters each (the DNS label limit), a host whose last label is a
+  decimal or `0x` hexadecimal number is an address spelling and is
+  accepted only as the dotted quad above, a bracketed literal
   is a valid IPv6 address in its compressed lowercase form without a
-  zone identifier, an explicit port has no leading zeros and is never
-  the default 443, percent-encoding uses uppercase hexadecimal digits
+  zone identifier, an explicit port is non-empty, has no leading zeros,
+  and is never the default 443, percent-encoding uses uppercase hexadecimal digits
   and never encodes an unreserved character (`A`-`Z`, `a`-`z`, `0`-`9`,
   `-`, `.`, `_`, `~`), no path segment is `.` or `..`, and characters
   that are not URL characters at all (`<`, `>`, `"`, `{`, `}`, `|`, `^`,
