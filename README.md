@@ -45,7 +45,12 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
   empty line; a comment starts with `#` in the first column. No line has
   leading or trailing whitespace, fields are separated by single spaces,
   and lines end with LF or CRLF, including a final newline at end of file.
-  Control characters other than a tab inside a comment are not text data.
+  Control characters (U+0000-U+001F and U+007F-U+009F) other than a tab
+  inside a comment are not text data. Digits in SFEN and move lines are
+  ASCII `0`-`9` only; other Unicode decimal digits are not SFEN/USI
+  notation. Numeric fields have no validator-imposed length limit, so a
+  canonical integer of any length is accepted here (the range a consumer
+  must accept is undefined below).
 - A book file contains at least one position; a header-only file is not
   book data. Book files and the manifest are UTF-8 text.
 - A position (identified by board, side to move, and hands; ply is not part
@@ -81,10 +86,14 @@ Manifest integrity rules, all checked by the validator:
 
 - `data/` contains only `sources.json` and the listed `*.db` files: no
   other files and no subdirectories, so no data can hide outside provenance.
+  Every entry is a regular file, never a symlink or a special file, so the
+  bytes validated are the bytes stored in the repository.
 - The manifest is one JSON object; duplicate keys anywhere in it are
   rejected instead of silently keeping the last value.
-- String fields carry no leading or trailing whitespace. A `file` name has
-  a non-empty stem, does not start with a dot, and contains no whitespace.
+- String fields carry no leading or trailing whitespace and no control
+  characters (U+0000-U+001F, U+007F-U+009F). A `file` name has
+  a non-empty stem, does not start with a dot, and contains no whitespace,
+  control character, or path separator (`/` or `\`).
 - An external `source` is a well-formed `https://` URL with a host, no
   embedded credentials, no whitespace or control characters, and a valid
   port when one is present.

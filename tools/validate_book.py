@@ -48,6 +48,16 @@ def _is_canonical_int(text):
     return bool(INT_RE.match(text))
 
 
+def _is_ascii_digit(char):
+    # SFEN/USI digits are ASCII only, not other Unicode decimal digits
+    return "0" <= char <= "9"
+
+
+def _is_control(char):
+    # C0 and C1 control characters, DEL included
+    return ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F
+
+
 def parse_sfen(sfen, source=None, line=None):
     """Validate one SFEN string; return its position key (ply excluded)."""
     fields = sfen.split(" ")
@@ -66,7 +76,7 @@ def parse_sfen(sfen, source=None, line=None):
         previous_digit = False
         while i < len(rank):
             char = rank[i]
-            if char.isdigit():
+            if _is_ascii_digit(char):
                 if char == "0":
                     raise BookError("SFEN empty-square count 0 is invalid", source, line)
                 if previous_digit:
@@ -111,11 +121,20 @@ def parse_sfen(sfen, source=None, line=None):
         i = 0
         while i < len(hands):
             count = 1
-            if hands[i].isdigit():
+            if _is_ascii_digit(hands[i]):
                 j = i
-                while j < len(hands) and hands[j].isdigit():
+                while j < len(hands) and _is_ascii_digit(hands[j]):
                     j += 1
                 count_text = hands[i:j]
+                # Length check first: no unbounded int conversion, and any
+                # count above the largest inventory (18) cannot be real
+                if len(count_text) > 2 or int(count_text) > 18:
+                    raise BookError(
+                        f"SFEN hand count {count_text!r} exceeds the piece "
+                        "inventory",
+                        source,
+                        line,
+                    )
                 if not _is_canonical_int(count_text) or int(count_text) < 2:
                     raise BookError(
                         f"SFEN hand count {count_text!r} must be an integer >= 2 "
@@ -164,8 +183,8 @@ def parse_sfen(sfen, source=None, line=None):
                 line,
             )
 
-    # Ply: positive canonical integer
-    if not _is_canonical_int(ply) or int(ply) < 1:
+    # Ply: positive canonical integer, any length (no int conversion)
+    if not _is_canonical_int(ply) or ply.startswith("-") or ply == "0":
         raise BookError(f"SFEN ply must be a positive integer, got {ply!r}", source, line)
 
     # Position identity ignores ply
@@ -187,7 +206,8 @@ def parse_move_line(text, source=None, line=None):
     if not _is_canonical_int(value):
         raise BookError(f"move value must be an integer, got {value!r}", source, line)
     for name, field in (("depth", depth), ("num", num)):
-        if not _is_canonical_int(field) or int(field) < 0:
+        # Canonical non-negative means no minus sign; length is unbounded
+        if not _is_canonical_int(field) or field.startswith("-"):
             raise BookError(
                 f"move {name} must be a non-negative integer, got {field!r}",
                 source,
@@ -203,7 +223,7 @@ def _check_line_text(line, source, number):
             "line must not have leading or trailing whitespace", source, number
         )
     for char in line:
-        if (ord(char) < 0x20 and char != "\t") or ord(char) == 0x7F:
+        if _is_control(char) and char != "\t":
             raise BookError(
                 f"line contains control character U+{ord(char):04X}", source, number
             )
@@ -346,7 +366,7 @@ def _read_utf8(path):
 
 def _check_source_url(url, manifest_path):
     # External source: well-formed https URL, host present, no credentials
-    if any(char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F for char in url):
+    if any(char.isspace() or _is_control(char) for char in url):
         raise BookError(
             "manifest source URL must not contain whitespace or control characters",
             manifest_path,
@@ -374,8 +394,11 @@ def validate_manifest(root):
     root = Path(root)
     data_dir = root / "data"
     manifest_path = data_dir / "sources.json"
-    if not manifest_path.is_file():
-        raise BookError("missing provenance manifest", manifest_path)
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise BookError(
+            "missing provenance manifest (a regular file, not a symlink)",
+            manifest_path,
+        )
     try:
         manifest = json.loads(
             _read_utf8(manifest_path), object_pairs_hook=_object_no_duplicates
@@ -412,6 +435,7 @@ def validate_manifest(root):
                 not isinstance(entry[key], str)
                 or not entry[key].strip()
                 or entry[key] != entry[key].strip()
+                or any(_is_control(char) for char in entry[key])
             ):
                 raise BookError(
                     f"manifest entry {key!r} must be a non-empty string "
@@ -428,6 +452,7 @@ def validate_manifest(root):
             not isinstance(entry["notes"], str)
             or not entry["notes"].strip()
             or entry["notes"] != entry["notes"].strip()
+            or any(_is_control(char) for char in entry["notes"])
         ):
             raise BookError(
                 "manifest entry 'notes' must be a non-empty string "
@@ -468,11 +493,13 @@ def validate_manifest(root):
             or not name.endswith(".db")
             or name == ".db"
             or name.startswith(".")
-            or any(char.isspace() for char in name)
+            or "\\" in name
+            or any(char.isspace() or _is_control(char) for char in name)
         ):
             raise BookError(
                 f"manifest file {name!r} must be a plain .db file name under data/ "
-                "with a non-empty stem, no leading dot, and no whitespace",
+                "with a non-empty stem, no leading dot, no whitespace or "
+                "control character, and no path separator",
                 manifest_path,
             )
         if name in listed:
@@ -489,14 +516,17 @@ def validate_manifest(root):
         listed[name] = entry
 
     # data/ holds only the manifest and listed .db files: nothing unprovenanced
+    if data_dir.is_symlink():
+        raise BookError("data/ must be a directory, not a symlink", manifest_path)
     if data_dir.is_dir():
         for path in sorted(data_dir.iterdir()):
             if path.name == "sources.json":
                 continue
-            if path.is_dir() or not path.name.endswith(".db"):
+            if path.is_symlink() or not path.is_file() or not path.name.endswith(".db"):
                 raise BookError(
                     f"unexpected entry {path.name!r} in data/; only sources.json "
-                    "and listed .db files belong there",
+                    "and listed regular .db files belong there, no symlinks, "
+                    "subdirectories, or special files",
                     manifest_path,
                 )
     # Every data file listed, every listed file present: no unknown provenance

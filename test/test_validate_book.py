@@ -433,6 +433,70 @@ class ManifestTest(unittest.TestCase):
         with self.assertRaises(validate_book.BookError):
             validate_book.validate_root(root)
 
+    # Text strictness: C1 controls, ASCII digits, unbounded integers
+    def test_c1_control_character_is_rejected(self):
+        for char in ("\x7f", "\x80", "\x9f"):
+            with self.subTest(char=repr(char)):
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.parse_book(
+                        book(f"# comment{char}", f"sfen {INITIAL}", "7g7f 0 0 0")
+                    )
+
+    def test_non_ascii_digits_are_not_sfen(self):
+        # Arabic-Indic and fullwidth digits are not SFEN/USI notation
+        for sfen in (
+            "٩/9/9/9/9/9/9/9/9 b - 1",
+            "9/9/9/9/9/9/9/9/9 b ２P 1",
+            "9/9/9/9/9/9/9/9/9 b - １",
+        ):
+            with self.subTest(sfen=sfen):
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.parse_sfen(sfen)
+
+    def test_huge_canonical_integers_do_not_crash(self):
+        # No validator length limit: 5000-digit ply/depth/num stay valid,
+        # and a huge hand count is a BookError, not a conversion crash
+        huge = "9" * 5000
+        validate_book.parse_sfen(f"9/9/9/9/9/9/9/9/9 b - {huge}")
+        text = book(f"sfen {INITIAL}", f"7g7f -{huge} {huge} {huge}")
+        self.assertEqual(validate_book.parse_book(text), (1, 1))
+        with self.assertRaises(validate_book.BookError):
+            validate_book.parse_sfen(f"9/9/9/9/9/9/9/9/9 b {huge}P 1")
+        with self.assertRaises(validate_book.BookError):
+            validate_book.parse_book(book(f"sfen {INITIAL}", "7g7f 0 -1 0"))
+
+    def test_manifest_strings_reject_control_characters(self):
+        files = {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")}
+        for overrides in (
+            {"title": "Example\x85book"},
+            {"author": "Example\nauthor"},
+            {"notes": "note\x00"},
+            {"file": "dir\\book.db"},
+        ):
+            with self.subTest(overrides=overrides):
+                root = self.make_root([self.entry(**overrides)], files)
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.validate_root(root)
+
+    def test_data_symlinks_are_rejected(self):
+        # A symlinked .db would validate bytes stored outside the repository
+        root = self.make_root([self.entry()], {})
+        (root / "real.db").write_text(
+            book(f"sfen {INITIAL}", "7g7f 0 0 0"), encoding="utf-8"
+        )
+        (root / "data" / "book.db").symlink_to(root / "real.db")
+        with self.assertRaises(validate_book.BookError):
+            validate_book.validate_root(root)
+        # A symlinked manifest is rejected the same way
+        root = self.make_root([], {})
+        manifest = root / "data" / "sources.json"
+        target = root / "manifest.json"
+        target.write_bytes(manifest.read_bytes())
+        manifest.unlink()
+        manifest.symlink_to(target)
+        with self.assertRaises(validate_book.BookError):
+            validate_book.validate_root(root)
+
     def test_non_utf8_book_is_a_validation_error(self):
         root = self.make_root([self.entry()], {})
         (root / "data" / "book.db").write_bytes(b"#YANEURAOU-DB2016 1.00\n\xff\n")
