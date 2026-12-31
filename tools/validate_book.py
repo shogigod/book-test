@@ -5,6 +5,7 @@ Standard library only. Expectations come from the SFEN/USI notation rules
 and the format definition in README.md, not from any book producer.
 """
 
+import datetime
 import json
 import re
 import sys
@@ -183,15 +184,21 @@ def parse_move_line(text, source=None, line=None):
     return move
 
 
-def parse_book(text, source="<book>"):
-    """Parse and validate one book file; return (positions, moves) counts."""
+def parse_book(text, source="<book>", seen_positions=None):
+    """Parse and validate one book file; return (positions, moves) counts.
+
+    seen_positions optionally maps position keys to (source, line) of their
+    first occurrence across files, so validate_root can reject a position
+    that appears in more than one book file. It is updated in place.
+    """
     lines = text.splitlines()
     if not lines or lines[0] != HEADER:
         raise BookError(f"first line must be {HEADER!r}", source, 1)
 
     positions = 0
     moves = 0
-    seen_positions = set()
+    if seen_positions is None:
+        seen_positions = {}
     current_moves = None  # Moves of the open position; None before first sfen
     current_line = None
 
@@ -209,8 +216,14 @@ def parse_book(text, source="<book>"):
             close_position()
             key = parse_sfen(line[len("sfen "):], source, number)
             if key in seen_positions:
-                raise BookError("duplicate position (ply ignored)", source, number)
-            seen_positions.add(key)
+                first_source, first_line = seen_positions[key]
+                raise BookError(
+                    "duplicate position (ply ignored); "
+                    f"first seen at {first_source}:{first_line}",
+                    source,
+                    number,
+                )
+            seen_positions[key] = (source, number)
             positions += 1
             current_moves = set()
             current_line = number
@@ -271,13 +284,29 @@ def validate_manifest(root):
                 f"data license must be {REQUIRED_LICENSE}, got {entry['license']!r}",
                 manifest_path,
             )
+        # Optional fields keep their declared types when present
+        if "notes" in entry and not isinstance(entry["notes"], str):
+            raise BookError("manifest entry 'notes' must be a string", manifest_path)
+        if "retrieved" in entry:
+            retrieved = entry["retrieved"]
+            valid_date = isinstance(retrieved, str) and bool(DATE_RE.match(retrieved))
+            if valid_date:
+                try:
+                    datetime.date.fromisoformat(retrieved)
+                except ValueError:
+                    valid_date = False
+            if not valid_date:
+                raise BookError(
+                    "manifest entry 'retrieved' must be a real date (YYYY-MM-DD)",
+                    manifest_path,
+                )
         # Provenance: an original work, or an https source with a retrieval date
         if entry["source"] != "original":
             if not entry["source"].startswith("https://"):
                 raise BookError(
                     "manifest source must be 'original' or an https URL", manifest_path
                 )
-            if not DATE_RE.match(str(entry.get("retrieved", ""))):
+            if "retrieved" not in entry:
                 raise BookError(
                     "externally sourced data needs a 'retrieved' date (YYYY-MM-DD)",
                     manifest_path,
@@ -307,9 +336,13 @@ def validate_root(root):
     listed = validate_manifest(root)
     total_positions = 0
     total_moves = 0
+    # One position registry across every file: no cross-file duplicates
+    seen_positions = {}
     for name in sorted(listed):
         path = root / "data" / name
-        positions, moves = parse_book(path.read_text(encoding="utf-8"), path)
+        positions, moves = parse_book(
+            path.read_text(encoding="utf-8"), path, seen_positions
+        )
         total_positions += positions
         total_moves += moves
     return len(listed), total_positions, total_moves

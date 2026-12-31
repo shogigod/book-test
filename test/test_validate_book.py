@@ -224,6 +224,56 @@ class ManifestTest(unittest.TestCase):
         )
         self.assertEqual(validate_book.validate_root(root), (1, 1, 1))
 
+    def test_duplicate_position_across_files_is_rejected(self):
+        # Same position in two files, differing only in ply, is one position
+        later = INITIAL.rsplit(" ", 1)[0] + " 9"
+        root = self.make_root(
+            [self.entry(file="a.db"), self.entry(file="b.db")],
+            {
+                "a.db": book(f"sfen {INITIAL}", "7g7f 0 0 0"),
+                "b.db": book(f"sfen {later}", "2g2f 0 0 0"),
+            },
+        )
+        with self.assertRaises(validate_book.BookError) as caught:
+            validate_book.validate_root(root)
+        # Error names both occurrences so the duplicate can be found
+        self.assertIn("a.db", str(caught.exception))
+        self.assertIn("b.db", str(caught.exception))
+
+    def test_distinct_positions_across_files_are_valid(self):
+        root = self.make_root(
+            [self.entry(file="a.db"), self.entry(file="b.db")],
+            {
+                "a.db": book(f"sfen {INITIAL}", "7g7f 0 0 0"),
+                "b.db": book(f"sfen {AFTER_7G7F}", "8c8d 0 0 0"),
+            },
+        )
+        self.assertEqual(validate_book.validate_root(root), (2, 2, 2))
+
+    def test_retrieved_must_be_a_real_calendar_date(self):
+        files = {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")}
+        for retrieved in ("2026-02-30", "2026-13-01", 20261231):
+            with self.subTest(retrieved=retrieved):
+                root = self.make_root(
+                    [
+                        self.entry(
+                            source="https://example.invalid/book",
+                            retrieved=retrieved,
+                        )
+                    ],
+                    files,
+                )
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.validate_root(root)
+
+    def test_notes_must_be_a_string(self):
+        root = self.make_root(
+            [self.entry(notes=42)],
+            {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")},
+        )
+        with self.assertRaises(validate_book.BookError):
+            validate_book.validate_root(root)
+
 
 if __name__ == "__main__":
     unittest.main()

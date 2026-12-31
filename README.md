@@ -28,8 +28,8 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
   and `depth` and `num` are non-negative integers.
 - Blank lines and `#` comment lines carry no data.
 - A position (identified by board, side to move, and hands; ply is not part
-  of the identity) appears at most once per file, and a move appears at most
-  once per position.
+  of the identity) appears at most once across all book files, and a move
+  appears at most once per position.
 - Piece counts never exceed the physical shogi set (P18 L4 N4 S4 G4 B2 R2
   K2, promoted pieces counting as their unpromoted type).
 
