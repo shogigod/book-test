@@ -7,6 +7,7 @@ definition in README.md, never copied from validator output.
 import importlib.util
 import json
 import tempfile
+import unittest.mock
 import unittest
 from pathlib import Path
 
@@ -502,6 +503,80 @@ class ManifestTest(unittest.TestCase):
         (root / "data" / "book.db").write_bytes(b"#YANEURAOU-DB2016 1.00\n\xff\n")
         with self.assertRaises(validate_book.BookError):
             validate_book.validate_root(root)
+
+    # Manifest canonical text: NFC, scalar values, nothing disguising
+    def test_manifest_strings_must_be_nfc(self):
+        files = {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")}
+        # Decomposed e + combining acute is the same title, spelled twice
+        root = self.make_root([self.entry(title="Cafe\u0301 book")], files)
+        with self.assertRaises(validate_book.BookError):
+            validate_book.validate_root(root)
+        root = self.make_root([self.entry(title="Caf\u00e9 book")], files)
+        self.assertEqual(validate_book.validate_root(root), (1, 1, 1))
+
+    def test_manifest_strings_reject_disguising_code_points(self):
+        files = {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")}
+        for title in (
+            "Example\ud800book",  # Lone surrogate from a JSON escape
+            "Example\ufeffbook",  # Byte order mark
+            "Example\u202ebook",  # Bidi override
+            "Example\u2066book",  # Bidi isolate
+            "Example\u2028book",  # Line separator
+            "Example\u2029book",  # Paragraph separator
+        ):
+            with self.subTest(title=ascii(title)):
+                root = self.make_root([self.entry(title=title)], files)
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.validate_root(root)
+
+    def test_source_url_spelling_is_unambiguous(self):
+        files = {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")}
+        for source in (
+            "HTTPS://example.invalid/book",  # Scheme is literal lowercase
+            "https://example.invalid\\@evil.invalid/",  # Backslash authority
+            "https://example.invalid/%zz",  # Percent needs two hex digits
+            "https://example.invalid/%2",  # Truncated percent-encoding
+        ):
+            with self.subTest(source=source):
+                root = self.make_root(
+                    [self.entry(source=source, retrieved="2026-12-31")], files
+                )
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.validate_root(root)
+        # Valid percent-encoding and a license-section fragment stay valid
+        root = self.make_root(
+            [
+                self.entry(
+                    source="https://example.invalid/my%20book#license",
+                    retrieved="2026-12-31",
+                )
+            ],
+            files,
+        )
+        self.assertEqual(validate_book.validate_root(root), (1, 1, 1))
+
+    def test_unreadable_files_are_validation_errors(self):
+        # Permission failure is simulated, so the test runs as any user
+        root = self.make_root(
+            [self.entry()], {"book.db": book(f"sfen {INITIAL}", "7g7f 0 0 0")}
+        )
+        with unittest.mock.patch.object(
+            Path, "read_text", side_effect=PermissionError("denied")
+        ):
+            with self.assertRaises(validate_book.BookError):
+                validate_book.validate_root(root)
+        with unittest.mock.patch(
+            "builtins.open", side_effect=PermissionError("denied")
+        ):
+            with self.assertRaises(validate_book.BookError):
+                validate_book.validate_root(root)
+
+    def test_cli_takes_at_most_one_root_argument(self):
+        root = self.make_root([], {})
+        self.assertEqual(validate_book.main(["validate_book.py", str(root)]), 0)
+        self.assertEqual(
+            validate_book.main(["validate_book.py", str(root), "extra"]), 2
+        )
 
 
 if __name__ == "__main__":

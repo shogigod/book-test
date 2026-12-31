@@ -91,12 +91,22 @@ Manifest integrity rules, all checked by the validator:
 - The manifest is one JSON object; duplicate keys anywhere in it are
   rejected instead of silently keeping the last value.
 - String fields carry no leading or trailing whitespace and no control
-  characters (U+0000-U+001F, U+007F-U+009F). A `file` name has
+  characters (U+0000-U+001F, U+007F-U+009F). They are in Unicode NFC, so
+  one work cannot enter twice under two normalizations of the same title
+  or author, and they contain only Unicode scalar values: a JSON escape
+  naming a lone surrogate (U+D800-U+DFFF) is not text and is rejected, as
+  are the byte order mark (U+FEFF), the bidi embedding, override, and
+  isolate controls (U+202A-U+202E, U+2066-U+2069), and the line and
+  paragraph separators (U+2028, U+2029), none of which may disguise the
+  recorded provenance. A `file` name has
   a non-empty stem, does not start with a dot, and contains no whitespace,
   control character, or path separator (`/` or `\`).
 - An external `source` is a well-formed `https://` URL with a host, no
   embedded credentials, no whitespace or control characters, and a valid
-  port when one is present.
+  port when one is present. The scheme is the literal lowercase
+  `https://`; a backslash anywhere in the URL is rejected, because URL
+  parsers disagree on whether it separates the authority, and every `%`
+  is followed by two hexadecimal digits, as percent-encoding requires.
 - No two entries claim the same work: the (`title`, `author`, `source`)
   triple is unique across entries. How one work would be split across
   several files is undefined (see below), so one entry stands for one work.
@@ -112,6 +122,11 @@ python3 -m unittest discover -s test -v
 
 Book files are read line by line, so validation memory does not grow with
 file size; only the cross-file position registry is held.
+
+The validator takes at most one argument, the repository root (default:
+the repository containing the tool); more arguments are a usage error.
+An unreadable manifest or book file is a validation error naming the
+file, never a traceback.
 
 ## Undefined
 

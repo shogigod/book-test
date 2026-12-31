@@ -9,6 +9,7 @@ import datetime
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -56,6 +57,29 @@ def _is_ascii_digit(char):
 def _is_control(char):
     # C0 and C1 control characters, DEL included
     return ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F
+
+
+def _is_disguising(char):
+    # Non-scalar or provenance-disguising code points, per README
+    code = ord(char)
+    return (
+        0xD800 <= code <= 0xDFFF  # Lone surrogate: not a Unicode scalar
+        or code == 0xFEFF  # Byte order mark
+        or 0x202A <= code <= 0x202E  # Bidi embedding and override controls
+        or 0x2066 <= code <= 0x2069  # Bidi isolate controls
+        or code in (0x2028, 0x2029)  # Line and paragraph separators
+    )
+
+
+def _is_manifest_string(value):
+    # Non-empty NFC text, no surrounding whitespace, nothing disguising
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and value == value.strip()
+        and unicodedata.normalize("NFC", value) == value
+        and not any(_is_control(char) or _is_disguising(char) for char in value)
+    )
 
 
 def parse_sfen(sfen, source=None, line=None):
@@ -342,6 +366,9 @@ def parse_book_file(path, seen_positions=None):
                     yield line
         except UnicodeDecodeError as error:
             raise BookError(f"file is not valid UTF-8: {error}", path) from error
+        except OSError as error:
+            # Unreadable book file: validation error, never a traceback
+            raise BookError(f"cannot read book file: {error}", path) from error
 
     return parse_book_lines(lines(), path, seen_positions)
 
@@ -362,10 +389,29 @@ def _read_utf8(path):
         return path.read_text(encoding="utf-8")
     except UnicodeDecodeError as error:
         raise BookError(f"file is not valid UTF-8: {error}", path) from error
+    except OSError as error:
+        # Unreadable manifest: validation error, never a traceback
+        raise BookError(f"cannot read file: {error}", path) from error
 
 
 def _check_source_url(url, manifest_path):
     # External source: well-formed https URL, host present, no credentials
+    if not url.startswith("https://"):
+        raise BookError(
+            "manifest source must start with the literal lowercase 'https://'",
+            manifest_path,
+        )
+    if "\\" in url:
+        # Parsers disagree on backslash in the authority: never ambiguous
+        raise BookError(
+            "manifest source URL must not contain a backslash", manifest_path
+        )
+    if re.search(r"%(?![0-9A-Fa-f]{2})", url):
+        raise BookError(
+            "manifest source URL percent-encoding must be % plus two "
+            "hexadecimal digits",
+            manifest_path,
+        )
     if any(char.isspace() or _is_control(char) for char in url):
         raise BookError(
             "manifest source URL must not contain whitespace or control characters",
@@ -431,15 +477,11 @@ def validate_manifest(root):
                 manifest_path,
             )
         for key in required:
-            if (
-                not isinstance(entry[key], str)
-                or not entry[key].strip()
-                or entry[key] != entry[key].strip()
-                or any(_is_control(char) for char in entry[key])
-            ):
+            if not _is_manifest_string(entry[key]):
                 raise BookError(
-                    f"manifest entry {key!r} must be a non-empty string "
-                    "without leading or trailing whitespace",
+                    f"manifest entry {key!r} must be a non-empty NFC string "
+                    "without leading or trailing whitespace, control "
+                    "characters, or disguising code points",
                     manifest_path,
                 )
         if entry["license"] != REQUIRED_LICENSE:
@@ -448,15 +490,11 @@ def validate_manifest(root):
                 manifest_path,
             )
         # Optional fields keep their declared types when present
-        if "notes" in entry and (
-            not isinstance(entry["notes"], str)
-            or not entry["notes"].strip()
-            or entry["notes"] != entry["notes"].strip()
-            or any(_is_control(char) for char in entry["notes"])
-        ):
+        if "notes" in entry and not _is_manifest_string(entry["notes"]):
             raise BookError(
-                "manifest entry 'notes' must be a non-empty string "
-                "without leading or trailing whitespace",
+                "manifest entry 'notes' must be a non-empty NFC string "
+                "without leading or trailing whitespace, control "
+                "characters, or disguising code points",
                 manifest_path,
             )
         if "retrieved" in entry:
@@ -519,7 +557,13 @@ def validate_manifest(root):
     if data_dir.is_symlink():
         raise BookError("data/ must be a directory, not a symlink", manifest_path)
     if data_dir.is_dir():
-        for path in sorted(data_dir.iterdir()):
+        try:
+            entries = sorted(data_dir.iterdir())
+        except OSError as error:
+            raise BookError(
+                f"cannot list data directory: {error}", manifest_path
+            ) from error
+        for path in entries:
             if path.name == "sources.json":
                 continue
             if path.is_symlink() or not path.is_file() or not path.name.endswith(".db"):
@@ -530,7 +574,14 @@ def validate_manifest(root):
                     manifest_path,
                 )
     # Every data file listed, every listed file present: no unknown provenance
-    on_disk = {path.name for path in data_dir.glob("*.db")} if data_dir.is_dir() else set()
+    try:
+        on_disk = (
+            {path.name for path in data_dir.glob("*.db")} if data_dir.is_dir() else set()
+        )
+    except OSError as error:
+        raise BookError(
+            f"cannot list data directory: {error}", manifest_path
+        ) from error
     for name in sorted(on_disk - set(listed)):
         raise BookError(f"data file {name!r} has no provenance entry", manifest_path)
     for name in sorted(set(listed) - on_disk):
@@ -555,11 +606,14 @@ def validate_root(root):
 
 
 def main(argv):
-    # Default root is the repository containing this tool
+    # At most one argument: the root; default is this tool's repository
+    if len(argv) > 2:
+        print("usage: validate_book.py [root]", file=sys.stderr)
+        return 2
     root = Path(argv[1]) if len(argv) > 1 else Path(__file__).resolve().parent.parent
     try:
         files, positions, moves = validate_root(root)
-    except BookError as error:
+    except (BookError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     print(f"ok: {files} book file(s), {positions} position(s), {moves} move(s)")
