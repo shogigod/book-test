@@ -5,6 +5,17 @@
 establishes the data format, the provenance rules, and a validator with
 formal tests.
 
+## Scope
+
+This is an opening book database, not a collection of game records. It
+covers the principal variations from the initial position through move 10;
+covering every combination is not the goal. The main lines come first, such
+as Aigakari, Kakugawari, Yagura, and Yokofudori. Each position carries
+exactly one move: the single best move chosen for that position. Candidate
+lists are not stored, so a position with two or more move lines is invalid.
+Positions from a main line may be present even when the preceding book move
+leads elsewhere, because an opponent can deviate into that line.
+
 ## Data format
 
 Book files live in `data/` as `*.db` text files in the YaneuraOu DB2016
@@ -14,7 +25,6 @@ text format, so existing shogi engines can read them directly:
 #YANEURAOU-DB2016 1.00
 sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
 7g7f 0 32 1000
-2g2f 5 28 800
 ```
 
 - The first line is exactly `#YANEURAOU-DB2016 1.00`.
@@ -22,7 +32,7 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
   Forsyth-Edwards notation: board, side to move (`b`/`w`), pieces in hand
   (`-` when empty), and ply. Hand pieces follow the canonical order
   `R B G S N L P` per side, with a count prefix only for two or more.
-- Each position is followed by one or more move lines
+- Each position is followed by exactly one move line
   `<move> <value> <depth> <num>`, where `move` is USI coordinate notation
   (`7g7f`, `8h2b+` for promotion, `P*5e` for a drop), `value` is an integer,
   and `depth` and `num` are non-negative integers.
@@ -30,8 +40,7 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
 - A book file contains at least one position; a header-only file is not
   book data. Book files and the manifest are UTF-8 text.
 - A position (identified by board, side to move, and hands; ply is not part
-  of the identity) appears at most once across all book files, and a move
-  appears at most once per position.
+  of the identity) appears at most once across all book files.
 - Piece counts never exceed the physical shogi set (P18 L4 N4 S4 G4 B2 R2
   K2, promoted pieces counting as their unpromoted type).
 
@@ -95,4 +104,8 @@ These points are deliberately not decided yet; do not invent rules for them:
 - Which external sources to import, and how book files are split or named
   beyond the `data/*.db` rule.
 - Binary book formats (for example YBB) and conversion to or from them.
-- Move ordering within a position.
+- How the single best move of a position is determined (source, engine, or
+  human judgement, and by what criterion), and how a position is classified
+  as belonging to a named main line.
+- Whether coverage ever extends beyond move 10, and the exact ply boundary
+  that "through move 10" imposes on stored positions.

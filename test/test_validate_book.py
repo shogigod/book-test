@@ -31,24 +31,27 @@ def book(*body_lines):
 class ParseBookTest(unittest.TestCase):
     # Valid books
     def test_valid_book_counts_positions_and_moves(self):
+        # One best move per position, so moves equal positions
         text = book(
             f"sfen {INITIAL}",
             "7g7f 0 32 1000",
-            "2g2f 5 28 800",
             f"sfen {AFTER_7G7F}",
             "8c8d 0 30 500",
         )
-        self.assertEqual(validate_book.parse_book(text), (2, 3))
+        self.assertEqual(validate_book.parse_book(text), (2, 2))
 
     def test_blank_lines_and_comments_are_ignored(self):
         text = book("", "# a comment", f"sfen {INITIAL}", "7g7f 0 0 0")
         self.assertEqual(validate_book.parse_book(text), (1, 1))
 
     def test_drop_and_promotion_moves_are_valid_usi(self):
-        # Position with a pawn in hand; drop syntax and promotion suffix
+        # Position with a pawn in hand; drop syntax as its one best move
         sfen = "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPP1/1B5R1/LNSGKGSNL b P 1"
-        text = book(f"sfen {sfen}", "P*5e 0 1 1", "8h2b+ 0 1 1")
-        self.assertEqual(validate_book.parse_book(text), (1, 2))
+        text = book(f"sfen {sfen}", "P*5e 0 1 1")
+        self.assertEqual(validate_book.parse_book(text), (1, 1))
+        # Promotion suffix as a position's one best move
+        text = book(f"sfen {INITIAL}", "8h2b+ 0 1 1")
+        self.assertEqual(validate_book.parse_book(text), (1, 1))
 
     # Header and structure
     def test_missing_header_is_rejected(self):
@@ -69,10 +72,14 @@ class ParseBookTest(unittest.TestCase):
         with self.assertRaises(validate_book.BookError):
             validate_book.parse_book(text)
 
-    def test_duplicate_move_is_rejected(self):
-        text = book(f"sfen {INITIAL}", "7g7f 0 0 0", "7g7f 1 2 3")
-        with self.assertRaises(validate_book.BookError):
-            validate_book.parse_book(text)
+    def test_second_move_is_rejected(self):
+        # Exactly one best move per position: neither a repeated move nor a
+        # distinct candidate may follow the chosen best move
+        for second in ("7g7f 1 2 3", "2g2f 5 28 800"):
+            with self.subTest(second=second):
+                text = book(f"sfen {INITIAL}", "7g7f 0 0 0", second)
+                with self.assertRaises(validate_book.BookError):
+                    validate_book.parse_book(text)
 
     # Move line fields
     def test_invalid_moves_are_rejected(self):

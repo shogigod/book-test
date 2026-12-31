@@ -204,9 +204,9 @@ def parse_book(text, source="<book>", seen_positions=None):
     current_line = None
 
     def close_position():
-        # Every position needs at least one book move
+        # Every position carries exactly one best move
         if current_moves is not None and not current_moves:
-            raise BookError("position has no moves", source, current_line)
+            raise BookError("position has no best move", source, current_line)
 
     for number, raw in enumerate(lines[1:], start=2):
         line = raw.strip()
@@ -232,8 +232,14 @@ def parse_book(text, source="<book>", seen_positions=None):
             if current_moves is None:
                 raise BookError("move line before any sfen line", source, number)
             move = parse_move_line(line, source, number)
-            if move in current_moves:
-                raise BookError(f"duplicate move {move!r} in position", source, number)
+            if current_moves:
+                # One best move per position; no candidate lists
+                raise BookError(
+                    f"position already has best move {next(iter(current_moves))!r}; "
+                    f"second move {move!r} is not allowed",
+                    source,
+                    number,
+                )
             current_moves.add(move)
             moves += 1
     close_position()
