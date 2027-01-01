@@ -214,7 +214,12 @@ def parse_sfen(sfen, source=None, line=None):
 
 
 def parse_move_line(text, source=None, line=None):
-    """Validate one '<move> <value> <depth> <num>' line; return the move."""
+    """Validate one '<move> <value> <depth> <num>' line; return the move.
+
+    Each of value, depth, and num is a canonical integer or the literal
+    ``none`` (registered without a recorded value), as written by
+    ShogiHome's book editor.
+    """
     fields = text.split(" ")
     if len(fields) != 4:
         raise BookError(
@@ -225,13 +230,17 @@ def parse_move_line(text, source=None, line=None):
         raise BookError(f"invalid USI move {move!r}", source, line)
     if "*" not in move and move[0:2] == move[2:4]:
         raise BookError(f"USI move {move!r} stays on the same square", source, line)
-    if not _is_canonical_int(value):
-        raise BookError(f"move value must be an integer, got {value!r}", source, line)
+    if value != "none" and not _is_canonical_int(value):
+        raise BookError(
+            f"move value must be an integer or none, got {value!r}", source, line
+        )
     for name, field in (("depth", depth), ("num", num)):
-        # Canonical non-negative means no minus sign; length is unbounded
-        if not _is_canonical_int(field) or field.startswith("-"):
+        # Canonical non-negative means no minus sign; "none" is allowed
+        if field != "none" and (
+            not _is_canonical_int(field) or field.startswith("-")
+        ):
             raise BookError(
-                f"move {name} must be a non-negative integer, got {field!r}",
+                f"move {name} must be a non-negative integer or none, got {field!r}",
                 source,
                 line,
             )
@@ -339,7 +348,9 @@ def _split_book_text(text, source):
             line = line[:-1]
         if "\r" in line:
             raise BookError("line contains a lone carriage return", source, number)
-        result.append(line)
+        # Trailing spaces and tabs are ignored, matching ShogiHome's
+        # export; other trailing code points stay subject to the rules
+        result.append(line.rstrip(" \t"))
     return result
 
 
@@ -366,7 +377,9 @@ def parse_book_file(path, seen_positions=None):
                         raise BookError(
                             "line contains a lone carriage return", path, number
                         )
-                    yield line
+                    # Trailing spaces and tabs are ignored, matching
+                    # ShogiHome's export
+                    yield line.rstrip(" \t")
         except UnicodeDecodeError as error:
             raise BookError(f"file is not valid UTF-8: {error}", path) from error
         except OSError as error:

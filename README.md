@@ -1,11 +1,11 @@
 # book-test
 
 [WIP] Shogi opening book data, dedicated to the public domain under CC0 1.0
-(see `LICENSE`). The first data file (`data/opening-6ply.db`) covers
-the main line through move 6, three candidate moves per position listed
-best first, the best move valued at the artificial maximum 30000 and
-the others at 0, with no search depth recorded. This repository also establishes the data
-format, the provenance rules, and a validator with formal tests.
+(see `LICENSE`). The data file (`data/opening.db`) covers the main line
+through move 6, three candidate moves per position listed best first.
+Candidates are unvalued: no engine evaluation is stored. This repository
+also establishes the data format, the provenance rules, and a validator
+with formal tests.
 
 ## Scope
 
@@ -40,17 +40,18 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
   enter twice under two spellings.
 - Each position is followed by one or more candidate move lines
   `<move> <value> <depth> <num>`, where `move` is USI coordinate notation
-  (`7g7f`, `8h2b+` for promotion, `P*5e` for a drop), `value` is an integer,
-  and `depth` and `num` are non-negative integers. Integers are canonical:
-  no plus sign, no leading zeros, and `-0` is not an integer spelling.
-  Candidate moves are unique within a position and are listed best first.
-  The best move carries the artificial maximum value 30000; other
-  candidates carry 0 — no engine evaluation is stored. `depth` is always
-  0; no search depth is recorded.
+  (`7g7f`, `8h2b+` for promotion, `P*5e` for a drop), and `value`, `depth`,
+  and `num` are each a canonical integer — no plus sign, no leading zeros,
+  and `-0` is not an integer spelling — or the literal `none`, as written
+  by ShogiHome's book editor. Candidate moves are unique within a position
+  and are listed best first: the file order is the preference order, and
+  the first candidate is the best. This book stores no engine evaluation,
+  so every candidate is unvalued (`none`).
 - Blank lines and `#` comment lines carry no data. A blank line is an
   empty line; a comment starts with `#` in the first column. No line has
-  leading or trailing whitespace, fields are separated by single spaces,
-  and lines end with LF or CRLF, including a final newline at end of file.
+  leading whitespace, fields are separated by single spaces, and lines
+  end with LF or CRLF, including a final newline at end of file. Trailing
+  spaces and tabs are ignored, matching ShogiHome's export.
   Control characters (U+0000-U+001F and U+007F-U+009F) other than a tab
   inside a comment are not text data, and neither are the byte order mark
   (U+FEFF), the bidi embedding, override, and isolate controls
