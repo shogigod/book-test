@@ -149,6 +149,30 @@ Manifest integrity rules, all checked by the validator:
   triple is unique across entries. How one work would be split across
   several files is undefined (see below), so one entry stands for one work.
 
+## Book viewer
+
+`viewer/` is a static SPA that browses a YaneuraOu DB2016 (*.db) book on
+the shogigod-gui board, pinned by commit sha together with shogi-js-test.
+Paste a book into the text area, load the bundled format example, or
+deploy a book at `./book/book.db` beside the page, which the viewer
+fetches when present. The viewer parses the DB2016 format as documented
+above and displays each position with its candidate moves; legality of a
+chosen book move is checked through shogi-js-test when it is played on
+the board.
+
+Build and test the viewer with pnpm:
+
+```
+cd viewer
+pnpm install
+pnpm run typecheck
+pnpm run test
+pnpm run build
+```
+
+`.github/workflows/pages.yml` runs the viewer checks and deploys
+`viewer/dist` to GitHub Pages on pushes to `main`.
+
 ## Validation
 
 Standard-library Python 3 only, no dependencies:
