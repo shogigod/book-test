@@ -1,22 +1,63 @@
 // Book viewer host: this deployment serves the repository's own DB2016
 // (*.db) book data from ./data/, and hands it to the book viewer of
 // shogigod-gui (pinned by commit sha together with shogi-js-test).
-import React, { useEffect, useState } from "react";
+// The browsed position is kept in the ?kifu= URL parameter (shogidb
+// compact-kifu tokens), so the browser back and forward buttons
+// restore browsed positions.
+import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native-web";
 import { App } from "shogigod-gui/src/index";
+import { createGame, type Game } from "shogigod-gui/src/game";
+import { gameKifu, replayKifu } from "./kifu";
 
 const COLUMN_WIDTH = "min(92vw, 540px)" as unknown as number;
 
 type BookLang = "ja" | "en";
 
+// English is the default interface language.
+const langOf = (search: string): BookLang =>
+  new URLSearchParams(search).get("lang") === "ja" ? "ja" : "en";
+const kifuOf = (search: string): string => new URLSearchParams(search).get("kifu") ?? "";
+
 export default function ViewerApp(): React.JSX.Element {
   const [books, setBooks] = useState<{ name: string; text: string }[] | null>(null);
   const [missing, setMissing] = useState(false);
   const [selected, setSelected] = useState(0);
-  // English is the default interface language.
-  const [lang, setLang] = useState<BookLang>(() =>
-    new URLSearchParams(window.location.search).get("lang") === "ja" ? "ja" : "en",
+  const [lang, setLang] = useState<BookLang>(() => langOf(window.location.search));
+  const [kifu, setKifu] = useState<string>(() => kifuOf(window.location.search));
+  // Bumped on popstate so the app remounts at the replayed position.
+  const [visit, setVisit] = useState(0);
+
+  // Replay ?kifu= from the initial position; an unparsable parameter
+  // falls back to the initial position with a note.
+  const game = useMemo<Game | null>(
+    () => (kifu.trim() === "" ? createGame() : replayKifu(kifu.trim().split(/\s+/))),
+    [kifu, visit],
   );
+
+  // Every game change appends a history entry whose URL carries the
+  // kifu; browser back and forward restore the browsed positions.
+  const onGameChange = (next: Game): void => {
+    // Only games from the initial position map to the parameter.
+    if (JSON.stringify(next.positions[0]) !== JSON.stringify(createGame().positions[0])) return;
+    const nextKifu = gameKifu(next);
+    if (nextKifu === kifu) return;
+    setKifu(nextKifu);
+    const params = new URLSearchParams();
+    if (nextKifu !== "") params.set("kifu", nextKifu);
+    params.set("lang", lang);
+    window.history.pushState(null, "", `${window.location.pathname}?${params}`);
+  };
+
+  useEffect(() => {
+    const onPopState = (): void => {
+      setKifu(kifuOf(window.location.search));
+      setLang(langOf(window.location.search));
+      setVisit((previous) => previous + 1);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   // lang switches rewrite the query string without a reload.
   const changeLang = (next: BookLang): void => {
@@ -75,7 +116,18 @@ export default function ViewerApp(): React.JSX.Element {
           ))}
         </View>
       ) : null}
-      <App bookText={current.text} bookLang={lang} onBookLangChange={changeLang} />
+      {game === null ? (
+        <Text style={styles.note}>Invalid kifu parameter; showing the initial position.</Text>
+      ) : null}
+      <App
+        key={visit}
+        initialGame={game ?? createGame()}
+        clock={false}
+        bookText={current.text}
+        bookLang={lang}
+        onBookLangChange={changeLang}
+        onGameChange={onGameChange}
+      />
     </View>
   );
 }

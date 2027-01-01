@@ -1,9 +1,10 @@
 # book-test
 
 [WIP] Shogi opening book data, dedicated to the public domain under CC0 1.0
-(see `LICENSE`). The first data file (`data/opening-4ply.db`) covers the
-main line through move 4, one best move per position, with values as
-recorded at generation time. This repository also establishes the data
+(see `LICENSE`). The first data file (`data/opening-6ply.db`) covers
+the main line through move 6, three candidate moves per position listed
+best first, the best move valued at the artificial maximum 30000 and
+the others at 0, with no search depth recorded. This repository also establishes the data
 format, the provenance rules, and a validator with formal tests.
 
 ## Scope
