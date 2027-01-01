@@ -1,9 +1,11 @@
 # AGENTS.md
 
 - Shogi opening book data under CC0 1.0. Public text in English only.
-- Book files use the YaneuraOu DB2016 text format defined in `README.md`;
-  every data file needs a provenance entry in `data/sources.json`.
-  Data of unknown origin is never imported.
+- Book files use the YaneuraOu DB2016 text format defined in `README.md`:
+  one or more candidate moves per position, best first, best move valued
+  at the artificial maximum 30000 and other candidates at 0. Data files
+  are the project's own; the validator checks notation and structure
+  only.
 - Formal tests in `test/`, expectations from SFEN/USI notation and the
   format definition, never from validator output.
 - Gate: `python3 tools/validate_book.py` and

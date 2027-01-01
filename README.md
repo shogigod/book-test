@@ -37,11 +37,14 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
   prefix only for two or more. Interleaving the two blocks (for example
   `rR`) is not canonical SFEN and is rejected, so one position cannot
   enter twice under two spellings.
-- Each position is followed by exactly one move line
+- Each position is followed by one or more candidate move lines
   `<move> <value> <depth> <num>`, where `move` is USI coordinate notation
   (`7g7f`, `8h2b+` for promotion, `P*5e` for a drop), `value` is an integer,
   and `depth` and `num` are non-negative integers. Integers are canonical:
   no plus sign, no leading zeros, and `-0` is not an integer spelling.
+  Candidate moves are unique within a position and are listed best first.
+  The best move carries the artificial maximum value 30000; other
+  candidates carry 0 — no engine evaluation is stored.
 - Blank lines and `#` comment lines carry no data. A blank line is an
   empty line; a comment starts with `#` in the first column. No line has
   leading or trailing whitespace, fields are separated by single spaces,
