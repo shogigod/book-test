@@ -3,7 +3,7 @@
 // shogigod-gui (pinned by commit sha together with shogi-js-test).
 import React, { useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native-web";
-import { BookApp } from "shogigod-gui/src/index";
+import { App } from "shogigod-gui/src/index";
 
 const COLUMN_WIDTH = "min(92vw, 540px)" as unknown as number;
 
@@ -49,7 +49,7 @@ export default function ViewerApp(): React.JSX.Element {
   if (books === null) {
     return (
       <View style={styles.root}>
-        <Text style={styles.title}>shogigod book viewer</Text>
+        <Text style={styles.title}>shogigod book</Text>
         <Text style={styles.note}>{missing ? "No book data is deployed here." : "Loading…"}</Text>
       </View>
     );
@@ -59,7 +59,7 @@ export default function ViewerApp(): React.JSX.Element {
 
   return (
     <View style={styles.root}>
-      <Text style={styles.title}>shogigod book viewer</Text>
+      <Text style={styles.title}>shogigod book</Text>
       {books.length > 1 ? (
         <View style={styles.row}>
           {books.map((book, index) => (
@@ -74,7 +74,7 @@ export default function ViewerApp(): React.JSX.Element {
           ))}
         </View>
       ) : null}
-      <BookApp bookText={current.text} lang={lang} onLangChange={changeLang} />
+      <App bookText={current.text} bookLang={lang} onBookLangChange={changeLang} />
     </View>
   );
 }
