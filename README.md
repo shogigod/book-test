@@ -1,9 +1,10 @@
 # book-test
 
 [WIP] Shogi opening book data, dedicated to the public domain under CC0 1.0
-(see `LICENSE`). No book data has been imported yet; this repository first
-establishes the data format, the provenance rules, and a validator with
-formal tests.
+(see `LICENSE`). The first data file (`data/opening-4ply.db`) covers the
+main line through move 4, one best move per position, with values as
+recorded at generation time. This repository also establishes the data
+format, the provenance rules, and a validator with formal tests.
 
 ## Scope
 

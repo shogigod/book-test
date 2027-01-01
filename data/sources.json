@@ -1,4 +1,12 @@
 {
   "format": "book-test-sources/1",
-  "sources": []
+  "sources": [
+    {
+      "file": "opening-4ply.db",
+      "title": "shogigod opening line through move 4",
+      "author": "shogigod",
+      "source": "original",
+      "license": "CC0-1.0"
+    }
+  ]
 }
