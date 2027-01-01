@@ -13,8 +13,9 @@ export default function ViewerApp(): React.JSX.Element {
   const [books, setBooks] = useState<{ name: string; text: string }[] | null>(null);
   const [missing, setMissing] = useState(false);
   const [selected, setSelected] = useState(0);
+  // English is the default interface language.
   const [lang, setLang] = useState<BookLang>(() =>
-    new URLSearchParams(window.location.search).get("lang") === "en" ? "en" : "ja",
+    new URLSearchParams(window.location.search).get("lang") === "ja" ? "ja" : "en",
   );
 
   // lang switches rewrite the query string without a reload.
