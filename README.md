@@ -44,7 +44,8 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
   no plus sign, no leading zeros, and `-0` is not an integer spelling.
   Candidate moves are unique within a position and are listed best first.
   The best move carries the artificial maximum value 30000; other
-  candidates carry 0 — no engine evaluation is stored.
+  candidates carry 0 — no engine evaluation is stored. `depth` is always
+  0; no search depth is recorded.
 - Blank lines and `#` comment lines carry no data. A blank line is an
   empty line; a comment starts with `#` in the first column. No line has
   leading or trailing whitespace, fields are separated by single spaces,
