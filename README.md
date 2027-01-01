@@ -151,14 +151,14 @@ Manifest integrity rules, all checked by the validator:
 
 ## Book viewer
 
-`viewer/` is a static SPA that browses a YaneuraOu DB2016 (*.db) book on
-the shogigod-gui board, pinned by commit sha together with shogi-js-test.
-Paste a book into the text area, load the bundled format example, or
-deploy a book at `./book/book.db` beside the page, which the viewer
-fetches when present. The viewer parses the DB2016 format as documented
-above and displays each position with its candidate moves; legality of a
-chosen book move is checked through shogi-js-test when it is played on
-the board.
+`viewer/` is a thin static host: it fetches a DB2016 (*.db) book from
+`./book/book.db` beside the page and hands it to the book viewer of
+shogigod-gui (pinned by commit sha together with shogi-js-test), which
+parses the format, lists candidate moves, and checks legality through
+shogi-js-test. The full viewer experience, including the paste form and
+the bundled format example, lives in the GUI's own Pages demo
+(`shogigod.github.io/shogigod-gui/book.html`); this deployment only
+supplies real book data.
 
 Build and test the viewer with pnpm:
 
@@ -171,7 +171,10 @@ pnpm run build
 ```
 
 `.github/workflows/pages.yml` runs the viewer checks and deploys
-`viewer/dist` to GitHub Pages on pushes to `main`.
+`viewer/dist` to GitHub Pages on pushes to `main`. No book data exists
+yet, so the deployed page shows the fallback notice until a book is
+placed at `viewer/public/book/book.db` (a path reserved for a future,
+provenance-approved data deployment).
 
 ## Validation
 
