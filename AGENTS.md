@@ -12,9 +12,9 @@
   invent rules, formats, or interfaces.
 - Code comments: concise headlinese English per unit.
 
-- The `viewer/` SPA (Vite + react-native-web) is a thin host: it only
-  fetches `./book/book.db` and hands the text to shogigod-gui's book
-  viewer, pinned by sha in `viewer/package.json`. Gate: `pnpm run
-  typecheck`, `pnpm run test`, and `pnpm run build` inside `viewer/`.
-  The paste form and format example live in the GUI's own Pages demo,
-  not here.
+- The `viewer/` SPA (Vite + react-native-web) serves the repository's
+  own `data/*.db` books through shogigod-gui's book viewer, pinned by
+  sha in `viewer/package.json`. Gate: `pnpm run typecheck`, `pnpm run
+  test`, and `pnpm run build` inside `viewer/`; the build copies
+  `data/*.db` and writes `dist/data/index.json` via
+  `scripts/copy-data.mjs`.

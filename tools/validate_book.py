@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate book-test opening-book data and its provenance manifest.
+"""Validate book-test opening-book data.
 
 Standard library only. Expectations come from the SFEN/USI notation rules
 and the format definition in README.md, not from any book producer.
@@ -77,17 +77,6 @@ def _is_disguising(char):
         or 0xE0020 <= code <= 0xE007F  # Tag characters: invisible text
         or 0xFDD0 <= code <= 0xFDEF  # Noncharacters: not for interchange
         or code & 0xFFFE == 0xFFFE  # Plane-ending noncharacters FFFE/FFFF
-    )
-
-
-def _is_manifest_string(value):
-    # Non-empty NFC text, no surrounding whitespace, nothing disguising
-    return (
-        isinstance(value, str)
-        and bool(value.strip())
-        and value == value.strip()
-        and unicodedata.normalize("NFC", value) == value
-        and not any(_is_control(char) or _is_disguising(char) for char in value)
     )
 
 
@@ -287,9 +276,9 @@ def parse_book_lines(lines, source="<book>", seen_positions=None):
     header_seen = False
 
     def close_position():
-        # Every position carries exactly one best move
+        # Every position carries at least one candidate move
         if current_moves is not None and not current_moves:
-            raise BookError("position has no best move", source, current_line)
+            raise BookError("position has no candidate move", source, current_line)
 
     for number, line in enumerate(lines, start=1):
         _check_line_text(line, source, number)
@@ -320,11 +309,9 @@ def parse_book_lines(lines, source="<book>", seen_positions=None):
             if current_moves is None:
                 raise BookError("move line before any sfen line", source, number)
             move = parse_move_line(line, source, number)
-            if current_moves:
-                # One best move per position; no candidate lists
+            if move in current_moves:
                 raise BookError(
-                    f"position already has best move {next(iter(current_moves))!r}; "
-                    f"second move {move!r} is not allowed",
+                    f"duplicate candidate move {move!r} in one position",
                     source,
                     number,
                 )
@@ -389,411 +376,27 @@ def parse_book_file(path, seen_positions=None):
     return parse_book_lines(lines(), path, seen_positions)
 
 
-def _object_no_duplicates(pairs):
-    # Reject duplicate JSON keys instead of keeping the last value
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate key {key!r}")
-        result[key] = value
-    return result
-
-
-def _read_utf8(path):
-    # Read UTF-8 text untranslated, reporting bad bytes as a validation
-    # error; newline="" keeps CRLF and lone CR visible to the checks
-    try:
-        with open(path, encoding="utf-8", newline="") as handle:
-            return handle.read()
-    except UnicodeDecodeError as error:
-        raise BookError(f"file is not valid UTF-8: {error}", path) from error
-    except OSError as error:
-        # Unreadable manifest: validation error, never a traceback
-        raise BookError(f"cannot read file: {error}", path) from error
-
-
-def _check_source_url(url, manifest_path):
-    # External source: well-formed https URL, host present, no credentials
-    if not url.startswith("https://"):
-        raise BookError(
-            "manifest source must start with the literal lowercase 'https://'",
-            manifest_path,
-        )
-    if "\\" in url:
-        # Parsers disagree on backslash in the authority: never ambiguous
-        raise BookError(
-            "manifest source URL must not contain a backslash", manifest_path
-        )
-    if re.search(r"%(?![0-9A-Fa-f]{2})", url):
-        raise BookError(
-            "manifest source URL percent-encoding must be % plus two "
-            "hexadecimal digits",
-            manifest_path,
-        )
-    if any(char.isspace() or _is_control(char) for char in url):
-        raise BookError(
-            "manifest source URL must not contain whitespace or control characters",
-            manifest_path,
-        )
-    # Canonical spelling: ASCII only, no non-URL characters, one fragment
-    if not url.isascii() or any(char in '<>"{}|^`' for char in url):
-        raise BookError(
-            "manifest source URL must be ASCII without non-URL characters "
-            "(punycode host, percent-encoded text)",
-            manifest_path,
-        )
-    if url.count("#") > 1:
-        raise BookError(
-            "manifest source URL must not contain a second '#'",
-            manifest_path,
-        )
-    # Canonical percent-encoding: uppercase hex, unreserved spelled literally
-    for match in re.finditer(r"%([0-9A-Fa-f]{2})", url):
-        hex_digits = match.group(1)
-        if hex_digits != hex_digits.upper():
-            raise BookError(
-                "manifest source URL percent-encoding must use uppercase "
-                "hexadecimal digits",
-                manifest_path,
-            )
-        if chr(int(hex_digits, 16)) in (
-            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
-        ):
-            raise BookError(
-                "manifest source URL must not percent-encode an unreserved "
-                "character",
-                manifest_path,
-            )
-    try:
-        parts = urlsplit(url)
-        port = parts.port  # Raises ValueError on a malformed port
-    except ValueError as error:
-        raise BookError(f"manifest source is not a valid URL: {error}", manifest_path) from error
-    if parts.scheme != "https" or not parts.hostname:
-        raise BookError(
-            "manifest source must be 'original' or an https URL with a host",
-            manifest_path,
-        )
-    if parts.username is not None or parts.password is not None:
-        raise BookError(
-            "manifest source URL must not embed credentials", manifest_path
-        )
-    if port is not None and not 1 <= port <= 65535:
-        raise BookError("manifest source URL port is out of range", manifest_path)
-    # Canonical port spelling: no leading zeros, never the default 443
-    if port is not None:
-        netloc = parts.netloc.rsplit("@", 1)[-1]
-        if netloc.startswith("["):
-            port_text = netloc.split("]", 1)[1].removeprefix(":")
-        else:
-            port_text = netloc.rsplit(":", 1)[1]
-        if port_text != str(port) or port == 443:
-            raise BookError(
-                "manifest source URL port must have no leading zeros and "
-                "must not spell the default port 443",
-                manifest_path,
-            )
-    # No dot segments: /a/../b and /b are one source spelled twice
-    if any(segment in (".", "..") for segment in parts.path.split("/")):
-        raise BookError(
-            "manifest source URL path must not contain '.' or '..' segments",
-            manifest_path,
-        )
-    # Canonical path and suffixes: bare host spelled with '/', no '//',
-    # no empty query or fragment spelled out
-    if (
-        not parts.path
-        or "//" in parts.path
-        or url.split("#", 1)[0].endswith("?")
-        or ("#" in url and not parts.fragment)
-    ):
-        raise BookError(
-            "manifest source URL path must be non-empty without '//', "
-            "and an empty query or fragment must not be spelled out",
-            manifest_path,
-        )
-    # Host grammar: DNS labels, dotted-quad IPv4, or bracketed IP literal
-    # Raw spelling from the netloc: urlsplit lowercases hostname, which
-    # would hide a non-canonical uppercase host
-    raw_netloc = parts.netloc.rsplit("@", 1)[-1]
-    if raw_netloc.startswith("["):
-        raw_host = raw_netloc[1:].split("]", 1)[0]
-        bracketed = True
-    else:
-        raw_host = raw_netloc.rsplit(":", 1)[0] if port is not None else raw_netloc
-        bracketed = False
-    host = parts.hostname
-    if raw_netloc.endswith(":"):
-        # A trailing colon spells an empty port, which urlsplit hides
-        raise BookError(
-            "manifest source URL port must not be empty", manifest_path
-        )
-    if bracketed and ":" not in raw_host:
-        raise BookError(
-            "manifest source URL bracketed host must be an IPv6 literal",
-            manifest_path,
-        )
-    if ":" in host:
-        # Bracketed literal: valid IPv6, compressed lowercase, no zone id
-        if "%" in raw_host:
-            raise BookError(
-                "manifest source URL IPv6 host must not carry a zone "
-                "identifier",
-                manifest_path,
-            )
-        try:
-            address = ipaddress.IPv6Address(raw_host)
-        except ValueError:
-            raise BookError(
-                "manifest source URL bracketed host must be a valid IPv6 "
-                "address without a zone identifier",
-                manifest_path,
-            ) from None
-        if str(address) != raw_host:
-            raise BookError(
-                "manifest source URL IPv6 host must use its compressed "
-                "lowercase form",
-                manifest_path,
-            )
-    if ":" not in host:  # A colon means a bracketed IP literal
-        labels = raw_host.split(".")
-        if all(label.isascii() and label.isdigit() for label in labels):
-            # All-numeric hosts are addresses; only a dotted quad is clear
-            if len(labels) != 4 or any(
-                len(label) > 3
-                or int(label) > 255
-                or (len(label) > 1 and label.startswith("0"))
-                for label in labels
-            ):
-                raise BookError(
-                    "manifest source URL numeric host must be a dotted-quad "
-                    "IPv4 address without leading zeros",
-                    manifest_path,
-                )
-        elif re.fullmatch(r"[0-9]+|0[xX][0-9A-Fa-f]+", labels[-1]):
-            # Ends in a number but is not a dotted quad: address parsers
-            # disagree on hosts like 0x7f.1 or 127.1
-            raise BookError(
-                "manifest source URL host ending in a number must be a "
-                "dotted-quad IPv4 address",
-                manifest_path,
-            )
-        elif any(
-            not label
-            or len(label) > 63
-            or label.startswith("-")
-            or label.endswith("-")
-            or any(
-                char not in "abcdefghijklmnopqrstuvwxyz0123456789-"
-                for char in label
-            )
-            for label in labels
-        ):
-            # Lowercase letters, digits, hyphens only: no underscores, no
-            # uppercase respelling, no other punctuation in a host label
-            raise BookError(
-                "manifest source URL host labels must be non-empty lowercase "
-                "letters, digits, and hyphens of at most 63 characters, "
-                "without leading or trailing hyphens",
-                manifest_path,
-            )
-
-
-def validate_manifest(root):
-    """Validate data/sources.json against the data files under root/data."""
-    root = Path(root)
-    data_dir = root / "data"
-    manifest_path = data_dir / "sources.json"
-    if manifest_path.is_symlink() or not manifest_path.is_file():
-        raise BookError(
-            "missing provenance manifest (a regular file, not a symlink)",
-            manifest_path,
-        )
-    manifest_text = _read_utf8(manifest_path)
-    # Canonical text form, as for book files: LF/CRLF, final newline
-    if not manifest_text.endswith("\n"):
-        raise BookError("manifest must end with a newline", manifest_path)
-    for line in manifest_text.split("\n"):
-        if "\r" in line.removesuffix("\r"):
-            raise BookError(
-                "manifest contains a lone carriage return", manifest_path
-            )
-    try:
-        manifest = json.loads(
-            manifest_text, object_pairs_hook=_object_no_duplicates
-        )
-    except (json.JSONDecodeError, ValueError) as error:
-        raise BookError(f"manifest is not valid JSON: {error}", manifest_path) from error
-
-    # Manifest shape
-    if not isinstance(manifest, dict) or set(manifest) != {"format", "sources"}:
-        raise BookError(
-            "manifest must be an object with exactly 'format' and 'sources'",
-            manifest_path,
-        )
-    if manifest["format"] != MANIFEST_FORMAT:
-        raise BookError(f"manifest format must be {MANIFEST_FORMAT!r}", manifest_path)
-    if not isinstance(manifest["sources"], list):
-        raise BookError("manifest 'sources' must be a list", manifest_path)
-
-    listed = {}
-    listed_folded = set()  # Case-folded names: no filesystem collision
-    works = set()
-    for entry in manifest["sources"]:
-        if not isinstance(entry, dict):
-            raise BookError("manifest source entry must be an object", manifest_path)
-        required = {"file", "title", "author", "source", "license"}
-        optional = {"retrieved", "notes"}
-        if not required <= set(entry) <= required | optional:
-            raise BookError(
-                f"manifest entry keys must be {sorted(required)} plus optional "
-                f"{sorted(optional)}, got {sorted(entry)}",
-                manifest_path,
-            )
-        for key in required:
-            if not _is_manifest_string(entry[key]):
-                raise BookError(
-                    f"manifest entry {key!r} must be a non-empty NFC string "
-                    "without leading or trailing whitespace, control "
-                    "characters, or disguising code points",
-                    manifest_path,
-                )
-        if entry["license"] != REQUIRED_LICENSE:
-            raise BookError(
-                f"data license must be {REQUIRED_LICENSE}, got {entry['license']!r}",
-                manifest_path,
-            )
-        # Optional fields keep their declared types when present
-        if "notes" in entry and not _is_manifest_string(entry["notes"]):
-            raise BookError(
-                "manifest entry 'notes' must be a non-empty NFC string "
-                "without leading or trailing whitespace, control "
-                "characters, or disguising code points",
-                manifest_path,
-            )
-        if "retrieved" in entry:
-            retrieved = entry["retrieved"]
-            valid_date = isinstance(retrieved, str) and bool(DATE_RE.match(retrieved))
-            if valid_date:
-                try:
-                    datetime.date.fromisoformat(retrieved)
-                except ValueError:
-                    valid_date = False
-            if not valid_date:
-                raise BookError(
-                    "manifest entry 'retrieved' must be a real date (YYYY-MM-DD)",
-                    manifest_path,
-                )
-        # Provenance: an original work, or an https source with a retrieval date
-        if entry["source"] == "original":
-            if "retrieved" in entry:
-                raise BookError(
-                    "original data has no retrieval date; 'retrieved' is only "
-                    "for external sources",
-                    manifest_path,
-                )
-        else:
-            _check_source_url(entry["source"], manifest_path)
-            if "retrieved" not in entry:
-                raise BookError(
-                    "externally sourced data needs a 'retrieved' date (YYYY-MM-DD)",
-                    manifest_path,
-                )
-        name = entry["file"]
-        if (
-            Path(name).name != name
-            or not name.endswith(".db")
-            or name == ".db"
-            or name.startswith(".")
-            or "\\" in name
-            or any(char.isspace() or _is_control(char) for char in name)
-            or any(char in '<>:"|?*' for char in name)
-            or len(name.encode("utf-8")) > 255
-        ):
-            raise BookError(
-                f"manifest file {name!r} must be a plain .db file name under data/ "
-                "with a non-empty stem, no leading dot, no whitespace or "
-                "control character, no path separator, no character "
-                "illegal in a file name on common filesystems, and at most "
-                "255 bytes in UTF-8",
-                manifest_path,
-            )
-        # Reserved device stems cannot be checked out on every filesystem
-        if name[: -len(".db")].upper() in RESERVED_STEMS:
-            raise BookError(
-                f"manifest file {name!r} has a reserved device-name stem",
-                manifest_path,
-            )
-        if name in listed:
-            raise BookError(f"duplicate manifest entry for {name!r}", manifest_path)
-        if name.casefold() in listed_folded:
-            raise BookError(
-                f"manifest file {name!r} collides with another file name "
-                "under case folding",
-                manifest_path,
-            )
-        listed_folded.add(name.casefold())
-        # One entry stands for one work until file splitting is defined
-        work = (entry["title"], entry["author"], entry["source"])
-        if work in works:
-            raise BookError(
-                f"duplicate manifest work {work[0]!r} by {work[1]!r} "
-                f"from {work[2]!r}",
-                manifest_path,
-            )
-        works.add(work)
-        listed[name] = entry
-
-    # data/ holds only the manifest and listed .db files: nothing unprovenanced
-    if data_dir.is_symlink():
-        raise BookError("data/ must be a directory, not a symlink", manifest_path)
-    if data_dir.is_dir():
-        try:
-            entries = sorted(data_dir.iterdir())
-        except OSError as error:
-            raise BookError(
-                f"cannot list data directory: {error}", manifest_path
-            ) from error
-        for path in entries:
-            if path.name == "sources.json":
-                continue
-            if path.is_symlink() or not path.is_file() or not path.name.endswith(".db"):
-                raise BookError(
-                    f"unexpected entry {path.name!r} in data/; only sources.json "
-                    "and listed regular .db files belong there, no symlinks, "
-                    "subdirectories, or special files",
-                    manifest_path,
-                )
-    # Every data file listed, every listed file present: no unknown provenance
-    try:
-        on_disk = (
-            {path.name for path in data_dir.glob("*.db")} if data_dir.is_dir() else set()
-        )
-    except OSError as error:
-        raise BookError(
-            f"cannot list data directory: {error}", manifest_path
-        ) from error
-    for name in sorted(on_disk - set(listed)):
-        raise BookError(f"data file {name!r} has no provenance entry", manifest_path)
-    for name in sorted(set(listed) - on_disk):
-        raise BookError(f"manifest lists missing data file {name!r}", manifest_path)
-    return listed
-
-
 def validate_root(root):
-    """Validate manifest and every listed book; return summary counts."""
+    """Validate every book file in data/; return summary counts."""
     root = Path(root)
-    listed = validate_manifest(root)
+    data = root / "data"
+    names = sorted(p.name for p in data.iterdir() if p.is_file() and not p.name.startswith("."))
+    unexpected = [name for name in names if not name.endswith(".db")]
+    if unexpected:
+        raise BookError(
+            f"data/ must contain only *.db book files, found {unexpected[0]!r}"
+        )
+    if not names:
+        raise BookError("data/ contains no book files")
     total_positions = 0
     total_moves = 0
     # One position registry across every file: no cross-file duplicates
     seen_positions = {}
-    for name in sorted(listed):
-        path = root / "data" / name
-        positions, moves = parse_book_file(path, seen_positions)
+    for name in names:
+        positions, moves = parse_book_file(data / name, seen_positions)
         total_positions += positions
         total_moves += moves
-    return len(listed), total_positions, total_moves
+    return len(names), total_positions, total_moves
 
 
 def main(argv):

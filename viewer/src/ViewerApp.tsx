@@ -1,23 +1,29 @@
-// Thin book host: this deployment only supplies DB2016 (*.db) data;
-// the viewer experience itself lives in shogigod-gui. A book is
-// fetched from ./book/book.db beside the page when present.
+// Book viewer host: this deployment serves the repository's own DB2016
+// (*.db) book data from ./data/, and hands it to the book viewer of
+// shogigod-gui (pinned by commit sha together with shogi-js-test).
 import React, { useEffect, useState } from "react";
-import { StyleSheet, Text, View } from "react-native-web";
+import { Pressable, StyleSheet, Text, View } from "react-native-web";
 import { BookApp } from "shogigod-gui/src/index";
 
 const COLUMN_WIDTH = "min(92vw, 540px)" as unknown as number;
 
 export default function ViewerApp(): React.JSX.Element {
-  const [book, setBook] = useState<string | null>(null);
+  const [books, setBooks] = useState<{ name: string; text: string }[] | null>(null);
   const [missing, setMissing] = useState(false);
+  const [selected, setSelected] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    fetch("./book/book.db")
-      .then((response) => (response.ok ? response.text() : Promise.reject(response.status)))
-      .then((body) => {
-        if (!cancelled && body.trim().length > 0) setBook(body);
-        else if (!cancelled) setMissing(true);
+    fetch("./data/index.json")
+      .then((response) => (response.ok ? response.json() : Promise.reject(response.status)))
+      .then(async (names: string[]) => {
+        const loaded = [];
+        for (const name of names) {
+          const response = await fetch(`./data/${name}`);
+          if (!response.ok) throw new Error(name);
+          loaded.push({ name, text: await response.text() });
+        }
+        if (!cancelled) setBooks(loaded);
       })
       .catch(() => {
         if (!cancelled) setMissing(true);
@@ -27,25 +33,35 @@ export default function ViewerApp(): React.JSX.Element {
     };
   }, []);
 
+  if (books === null) {
+    return (
+      <View style={styles.root}>
+        <Text style={styles.title}>shogigod book viewer</Text>
+        <Text style={styles.note}>{missing ? "No book data is deployed here." : "Loading…"}</Text>
+      </View>
+    );
+  }
+
+  const current = books[Math.min(selected, books.length - 1)]!;
+
   return (
     <View style={styles.root}>
       <Text style={styles.title}>shogigod book viewer</Text>
-      {book !== null ? (
-        <BookApp bookText={book} />
-      ) : missing ? (
-        <>
-          <Text style={styles.note}>
-            No book is deployed here yet. Place a DB2016 (*.db) file at
-            ./book/book.db beside this page. The viewer demo with a
-            bundled example lives in the GUI pages:
-          </Text>
-          <Text style={styles.link} accessibilityLabel="GUI demo link">
-            shogigod.github.io/shogigod-gui/book.html
-          </Text>
-        </>
-      ) : (
-        <Text style={styles.note}>Loading…</Text>
-      )}
+      {books.length > 1 ? (
+        <View style={styles.row}>
+          {books.map((book, index) => (
+            <Pressable
+              key={book.name}
+              accessibilityLabel={`Book ${book.name}`}
+              onPress={() => setSelected(index)}
+              style={[styles.button, index === selected ? styles.active : null]}
+            >
+              <Text style={styles.buttonText}>{book.name}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+      <BookApp bookText={current.text} />
     </View>
   );
 }
@@ -54,5 +70,8 @@ const styles = StyleSheet.create({
   root: { flex: 1, alignItems: "center", paddingVertical: 10, gap: 6, backgroundColor: "#faf6ee" },
   title: { width: COLUMN_WIDTH, textAlign: "center", fontSize: 22, fontWeight: "bold" },
   note: { width: COLUMN_WIDTH, fontSize: 12, color: "#555", textAlign: "center" },
-  link: { width: COLUMN_WIDTH, fontSize: 12, textAlign: "center", color: "#1565c0" },
+  row: { width: COLUMN_WIDTH, flexDirection: "row", gap: 8, justifyContent: "center", flexWrap: "wrap" },
+  button: { paddingHorizontal: 12, paddingVertical: 6, backgroundColor: "#333", borderRadius: 6 },
+  active: { backgroundColor: "#8a6d3b" },
+  buttonText: { color: "#fff", fontSize: 13 },
 });
