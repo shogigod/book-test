@@ -12,7 +12,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-native-web": "^0.22.0",
-    "shogigod-gui": "github:shogigod/shogigod-gui#47b400a9b828494b317276d27c37f20d6e400b758f393d0db768049d1ad626e0",
+    "shogigod-gui": "github:shogigod/shogigod-gui#01be83581bfa5a98d3881c7a0b1bbdf39fb846a12cd70bc66a777aa3ad3fd1bc",
     "shogi-js-test": "github:shogigod/shogi-js-test#0c1a7eda007bee2c6cce67ff9ee52a4ed385e8218094f5ba8dd242f57c3d3919"
   },
   "devDependencies": {
