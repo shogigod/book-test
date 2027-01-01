@@ -7,10 +7,23 @@ import { BookApp } from "shogigod-gui/src/index";
 
 const COLUMN_WIDTH = "min(92vw, 540px)" as unknown as number;
 
+type BookLang = "ja" | "en";
+
 export default function ViewerApp(): React.JSX.Element {
   const [books, setBooks] = useState<{ name: string; text: string }[] | null>(null);
   const [missing, setMissing] = useState(false);
   const [selected, setSelected] = useState(0);
+  const [lang, setLang] = useState<BookLang>(() =>
+    new URLSearchParams(window.location.search).get("lang") === "en" ? "en" : "ja",
+  );
+
+  // lang switches rewrite the query string without a reload.
+  const changeLang = (next: BookLang): void => {
+    setLang(next);
+    const params = new URLSearchParams(window.location.search);
+    params.set("lang", next);
+    window.history.replaceState(null, "", `${window.location.pathname}?${params}`);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -61,7 +74,7 @@ export default function ViewerApp(): React.JSX.Element {
           ))}
         </View>
       ) : null}
-      <BookApp bookText={current.text} />
+      <BookApp bookText={current.text} lang={lang} onLangChange={changeLang} />
     </View>
   );
 }
