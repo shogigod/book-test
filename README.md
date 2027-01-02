@@ -1,7 +1,7 @@
 # book-test
 
 [WIP] Shogi opening book data, dedicated to the public domain under CC0 1.0
-(see `LICENSE`). The data file (`data/opening.db`) covers the main line
+(see `LICENSE`). The data file (`data/book.db`) covers the main line
 through move 6, three candidate moves per position listed best first.
 Candidates are unvalued: no engine evaluation is stored. This repository
 also establishes the data format, the provenance rules, and a validator
